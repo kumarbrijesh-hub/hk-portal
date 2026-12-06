@@ -5,11 +5,16 @@ data
 .env
 bun.lock
 
-# Dead source-overlay generations. appsrc and srcpack were replaced by srcv3
-# long ago and the image build deletes them on its first line, so they only
-# ever travelled with the build context as weight. Keeping them out of the
-# context keeps the staged bundle smaller for every build from here on.
+# Dead source-staging generations. srcv3 and the deltav1..deltav13 overlay
+# stack were replaced by the single srcv7 tarball; their chunks are zeroed to
+# 1 byte in the staging bucket and the image build deletes whatever is left,
+# so keeping them out of the build context costs nothing and keeps it clean.
+# srcv7.part-*.xz is deliberately NOT ignored: the build reassembles it.
 appsrc.part-*.gz
 appsrc.tar.gz
 srcpack.part-*.gz
 srcpack.tar.gz
+srcv3.part-*.gz
+srcv3.tar.gz
+deltav*.part-*.gz
+deltav*.tar.gz
