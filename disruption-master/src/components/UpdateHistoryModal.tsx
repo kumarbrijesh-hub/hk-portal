@@ -144,6 +144,15 @@ export const UpdateHistoryModal: React.FC<UpdateHistoryModalProps> = ({
                       </div>
 
                       <div className="flex items-center gap-2">
+                        {/* Says plainly that this one was never a site update,
+                            so nobody reads it as one and nobody goes looking
+                            for it in the Live Update column or the report. */}
+                        {u.auditOnly && (
+                          <div className="text-[11px] bg-amber-50 border border-amber-200 px-2 py-0.5 rounded text-amber-800 font-medium">
+                            Admin correction · not in Live Update
+                          </div>
+                        )}
+
                         {u.previousStatus && u.newStatus && (
                           <div className="flex items-center gap-1 text-[11px] bg-slate-100 px-2 py-0.5 rounded text-slate-600">
                             <span>{u.previousStatus}</span>
@@ -152,7 +161,10 @@ export const UpdateHistoryModal: React.FC<UpdateHistoryModalProps> = ({
                           </div>
                         )}
 
-                        {!isEditing && (
+                        {/* No Edit on a record the server wrote: the whole
+                            point of it is that it says what the figure used to
+                            be, and a rewritable audit entry says nothing. */}
+                        {!isEditing && !u.auditOnly && (
                           <button
                             type="button"
                             onClick={() => startEditing(u)}
@@ -196,7 +208,18 @@ export const UpdateHistoryModal: React.FC<UpdateHistoryModalProps> = ({
                       </div>
                     ) : (
                       <p className="text-xs text-slate-800 leading-relaxed font-normal whitespace-pre-wrap">
-                        {u.updateText}
+                        {/* A save with nothing typed - a status move, a
+                            sub-issue tag, an internal remark - still belongs
+                            here against the POC who made it, which is what
+                            this log is for. Saying so beats an empty card
+                            that looks like something failed to load. */}
+                        {u.updateText?.trim() ? (
+                          u.updateText
+                        ) : (
+                          <span className="text-slate-400 italic">
+                            Saved with no live update text — see the status change above.
+                          </span>
+                        )}
                       </p>
                     )}
 

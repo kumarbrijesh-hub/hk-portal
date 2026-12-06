@@ -15,6 +15,7 @@ import {
   LogOut,
   Pencil,
   ShieldCheck,
+  Eye,
   Check,
   X,
   PowerOff,
@@ -56,6 +57,11 @@ interface HeaderProps {
   onToggleTheme: () => void;
   /** The Sheet ID Match tab rewrites the key both sheets join on. */
   isOwner: boolean;
+  /**
+   * False on a view-only account. Sync writes records, so the control is not
+   * offered - the server refuses it regardless.
+   */
+  canEdit?: boolean;
 }
 
 /**
@@ -147,6 +153,17 @@ const OperatorChip: React.FC<{
         </span>
       )}
 
+      {/* Said up front, so nobody hunts for a button that was never there. */}
+      {sessionUser.role === 'viewer' && (
+        <span
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-semibold"
+          title="View only: read and download everything, change nothing"
+        >
+          <Eye className="w-3 h-3" />
+          VIEW ONLY
+        </span>
+      )}
+
       <button
         id="operator-edit-button"
         type="button"
@@ -186,6 +203,7 @@ export const Header: React.FC<HeaderProps> = ({
   themeMode,
   onToggleTheme,
   isOwner,
+  canEdit = true,
 }) => {
   return (
     <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-40 shadow-md">
@@ -240,7 +258,9 @@ export const Header: React.FC<HeaderProps> = ({
 
             <div className="hidden sm:block h-6 w-px bg-slate-700" />
 
-            {/* SYNC NOW Button */}
+            {/* SYNC NOW Button. A sync pulls the sheets into the records, so
+                it is a write and a view-only account does not get it. */}
+            {canEdit && (
             <button
               id="sync-now-button"
               type="button"
@@ -252,6 +272,7 @@ export const Header: React.FC<HeaderProps> = ({
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
               <span>{isSyncing ? 'SYNCING...' : 'SYNC NOW'}</span>
             </button>
+            )}
 
             {/* Light / dark. Sits with the other console controls rather than
                 buried in Settings: somebody dimming a floor display at night

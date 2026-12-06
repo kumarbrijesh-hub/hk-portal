@@ -110,8 +110,32 @@ export const LiveTrackerForm: React.FC<LiveTrackerFormProps> = ({
   );
   const startInputParsed = useMemo(() => parseStartDateTimeInput(startInput), [startInput]);
 
+  /**
+   * Whether anybody has actually looked at the start before saving.
+   *
+   * The box opens pre-filled with the current IST minute so a disruption being
+   * logged as it happens needs no typing. The cost of that is that a start
+   * nobody checked looks exactly like a start somebody confirmed, and
+   * disruptions reported an hour late were being filed at the minute the form
+   * was opened - the Disruption ID carries the start, so it was wrong too, and
+   * nothing downstream could tell.
+   *
+   * So Create now waits for one deliberate act on this field. Opening it is
+   * enough: a click, a tab into it, typing, or pressing either "use current
+   * time" control. The bar is intentionally that low - the point is that the
+   * start was seen, not that it was retyped.
+   */
+  const [startConfirmed, setStartConfirmed] = useState(false);
+  /**
+   * Set when Create was pressed on an unconfirmed start, so the field itself
+   * says what is wrong. An error message at the top of a long form is easy to
+   * miss; the ring is on the thing that needs the click.
+   */
+  const [startNudge, setStartNudge] = useState(false);
+
   /** Takes the typed or pasted start and, if it reads as one, adopts it. */
   const handleStartInputChange = (next: string) => {
+    setStartConfirmed(true);
     setStartInput(next);
     const parsed = parseStartDateTimeInput(next);
     if (parsed) {
@@ -266,6 +290,20 @@ export const LiveTrackerForm: React.FC<LiveTrackerFormProps> = ({
     setStartInput(formatStartDateTimeInput(dateStr, timeStr));
   };
 
+  /**
+   * The same thing, but as a deliberate choice rather than a reset.
+   *
+   * Pressing "use current time" is somebody saying the disruption started now,
+   * which is exactly the confirmation the Create gate is waiting for. The reset
+   * after a save calls handleSetCurrentTime directly and must NOT count, or the
+   * next record would open already confirmed and the gate would never fire
+   * again in the session.
+   */
+  const handleUseCurrentTime = () => {
+    setStartConfirmed(true);
+    handleSetCurrentTime();
+  };
+
   const handleSelectOutlet = (outlet: OutletMaster) => {
     setOutletIdInput(outlet.outletId);
     setSelectedOutlet(outlet);
@@ -290,6 +328,17 @@ export const LiveTrackerForm: React.FC<LiveTrackerFormProps> = ({
     }
     if (!startInput.trim()) {
       setErrorMessage('Disruption Start is mandatory. Enter it as YYYY-MM-DD HH:MM:SS.');
+      return;
+    }
+    // The box is pre-filled, so "untouched" and "checked and correct" look the
+    // same. One deliberate act on the field tells them apart, and the Disruption
+    // ID is built from this value, so it is worth the one click.
+    if (!startConfirmed) {
+      setStartNudge(true);
+      setErrorMessage(
+        'Check the Disruption Start before creating the record. Click into the Start box (or press "Use current time") to confirm it — the Disruption ID is built from this time.'
+      );
+      document.getElementById('disruption-start')?.focus();
       return;
     }
     // The box holds text the parser rejected, so startDate / startTime are
@@ -445,6 +494,11 @@ export const LiveTrackerForm: React.FC<LiveTrackerFormProps> = ({
       setLiveUpdateText('');
       setSelectedSubIssues([]);
       handleSetCurrentTime();
+      // Deliberately NOT handleUseCurrentTime: the next record opens with an
+      // unconfirmed start, so the gate fires once per disruption rather than
+      // once per session.
+      setStartConfirmed(false);
+      setStartNudge(false);
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : 'Failed to create disruption. Please try again.';
       setErrorMessage(errorMsg);
@@ -468,7 +522,7 @@ export const LiveTrackerForm: React.FC<LiveTrackerFormProps> = ({
         </div>
         <button
           type="button"
-          onClick={handleSetCurrentTime}
+          onClick={handleUseCurrentTime}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-md text-xs font-medium border border-slate-700 transition"
           title="Reset Start Time to Now"
         >
@@ -784,7 +838,7 @@ export const LiveTrackerForm: React.FC<LiveTrackerFormProps> = ({
                 </label>
                 <button
                   type="button"
-                  onClick={handleSetCurrentTime}
+                  onClick={handleUseCurrentTime}
                   className="text-[10px] font-semibold text-red-600 hover:text-red-700 hover:underline"
                 >
                   Use current time
@@ -796,6 +850,18 @@ export const LiveTrackerForm: React.FC<LiveTrackerFormProps> = ({
                   type="text"
                   value={startInput}
                   onChange={(e) => handleStartInputChange(e.target.value)}
+                  // Opening the field is the confirmation. Focus covers the
+                  // click, the tab and the keyboard; onClick is kept for the
+                  // case where the field already had focus and the nudge needs
+                  // clearing on a second look.
+                  onFocus={() => {
+                    setStartConfirmed(true);
+                    setStartNudge(false);
+                  }}
+                  onClick={() => {
+                    setStartConfirmed(true);
+                    setStartNudge(false);
+                  }}
                   onBlur={() => {
                     // Once they are done typing, settle the box on the value
                     // that was actually taken, so what is on screen and what
@@ -810,7 +876,9 @@ export const LiveTrackerForm: React.FC<LiveTrackerFormProps> = ({
                   className={`w-full pl-9 pr-3 py-2 text-xs font-mono rounded-lg border focus:ring-2 bg-white ${
                     startInput && !startInputParsed
                       ? 'border-rose-400 focus:ring-rose-500 focus:border-rose-500'
-                      : 'border-slate-300 focus:ring-red-500 focus:border-red-500'
+                      : startNudge
+                        ? 'border-amber-400 ring-2 ring-amber-300 focus:ring-amber-500 focus:border-amber-500'
+                        : 'border-slate-300 focus:ring-red-500 focus:border-red-500'
                   }`}
                   required
                 />
@@ -823,13 +891,24 @@ export const LiveTrackerForm: React.FC<LiveTrackerFormProps> = ({
                   are accepted too.
                 </p>
               ) : startInputParsed ? (
-                <p className="text-[10px] text-slate-500 mt-1 flex items-center gap-1">
+                <p
+                  className={`text-[10px] mt-1 flex items-center gap-1 ${
+                    startConfirmed ? 'text-slate-500' : 'text-amber-700 font-medium'
+                  }`}
+                >
                   <Clock className="w-3 h-3" />
                   Reading as{' '}
-                  <span className="font-mono font-semibold text-slate-700">
+                  <span
+                    className={`font-mono font-semibold ${
+                      startConfirmed ? 'text-slate-700' : 'text-amber-800'
+                    }`}
+                  >
                     {formatDateTimeIST(startInputParsed.date, startInputParsed.time)}
                   </span>{' '}
                   IST
+                  {/* Pre-filled with now. Said out loud, because a start nobody
+                      checked looks identical to one somebody confirmed. */}
+                  {!startConfirmed ? <span>— click to confirm this is the start</span> : null}
                 </p>
               ) : null}
             </div>

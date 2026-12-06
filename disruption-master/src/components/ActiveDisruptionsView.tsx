@@ -53,6 +53,12 @@ interface ActiveDisruptionsViewProps {
    * trail.
    */
   onOpenEditDetails?: (disruption: Disruption) => void;
+  /**
+   * False on a view-only account. The server refuses every write for those
+   * regardless, so this only decides whether a control is offered - a button
+   * that always answers 403 is worse than no button.
+   */
+  canEdit?: boolean;
   onRefreshData?: () => void;
 }
 
@@ -78,6 +84,7 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
   onOpenLiveUpdate,
   onOpenHistory,
   onOpenEditDetails,
+  canEdit = true,
   onRefreshData,
 }) => {
   // Filter states
@@ -424,13 +431,17 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
                   {d.auditStartedAt && (
                     <span className="text-[11px] text-slate-500 font-mono">since {d.auditStartedAt}</span>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => onOpenLiveUpdate(d)}
-                    className="px-2 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-semibold text-[11px] transition"
-                  >
-                    Update Status
-                  </button>
+                  {/* Hidden on a view-only account. The server refuses the write
+                      anyway; a button that always answers 403 is worse than none. */}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenLiveUpdate(d)}
+                      className="px-2 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-semibold text-[11px] transition"
+                    >
+                      Update Status
+                    </button>
+                  )}
                 </li>
               );
             })}
@@ -1178,17 +1189,21 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
                       {/* Actions. Screen-only: buttons are dead weight in a report image. */}
                       <td className="py-3 px-3 text-right whitespace-nowrap" data-export-exclude="true">
                         <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onOpenLiveUpdate(d);
-                            }}
-                            className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-medium text-[11px] transition shadow-2xs cursor-pointer"
-                            title="Add Live Update"
-                          >
-                            Update
-                          </button>
+                          {/* Hidden on a view-only account. The server refuses the write
+                              anyway; a button that always answers 403 is worse than none. */}
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenLiveUpdate(d);
+                              }}
+                              className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-medium text-[11px] transition shadow-2xs cursor-pointer"
+                              title="Add Live Update"
+                            >
+                              Update
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1200,7 +1215,7 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
                           >
                             Audit
                           </button>
-                          {onOpenEditDetails && (
+                          {canEdit && onOpenEditDetails && (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1243,13 +1258,17 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
 
             {/* Auditing Table */}
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1150px] text-left text-xs border-collapse">
+              <table className="w-full min-w-[1250px] text-left text-xs border-collapse">
                 <thead className="bg-purple-50/70 text-purple-900 font-bold text-[11px] uppercase tracking-wider border-b border-purple-200">
                   <tr>
                     <th className="py-3 px-3 text-center w-10">#</th>
                     <th className="py-3 px-3">City</th>
                     <th className="py-3 px-4">Store Name</th>
                     <th className="py-3 px-3">POC</th>
+                    {/* Same slot as the table above. It was missing here, so a
+                        row that moved to audit or Non-Admin lost its bucket on
+                        screen and in the exported snapshot. */}
+                    <th className="py-3 px-3">Bucket</th>
                     <th className="py-3 px-3">Dur (Hrs)</th>
                     <th className="py-3 px-3">Audit Dur (Hrs)</th>
                     <th className="py-3 px-3">Status</th>
@@ -1308,6 +1327,11 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
                         {/* POC */}
                         <td className="py-3 px-3 text-slate-700 whitespace-nowrap">
                           {d.pocName || d.coldPocName2 || '—'}
+                        </td>
+
+                        {/* Bucket */}
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <BucketBadge bucket={d.bucket} />
                         </td>
 
                         {/* Dur (Hrs) in bold red */}
@@ -1370,17 +1394,21 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
                         {/* Actions. Screen-only: buttons are dead weight in a report image. */}
                         <td className="py-3 px-3 text-right whitespace-nowrap" data-export-exclude="true">
                           <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenLiveUpdate(d);
-                              }}
-                              className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-medium text-[11px] transition shadow-2xs cursor-pointer"
-                              title="Add Live Update"
-                            >
-                              Update
-                            </button>
+                            {/* Hidden on a view-only account. The server refuses the write
+                                anyway; a button that always answers 403 is worse than none. */}
+                            {canEdit && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenLiveUpdate(d);
+                                }}
+                                className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-medium text-[11px] transition shadow-2xs cursor-pointer"
+                                title="Add Live Update"
+                              >
+                                Update
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1392,7 +1420,7 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
                             >
                               Audit
                             </button>
-                            {onOpenEditDetails && (
+                            {canEdit && onOpenEditDetails && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -1488,14 +1516,18 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
                 </div>
 
                 <div className="flex items-center justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => onOpenLiveUpdate(d)}
-                    className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded text-xs font-semibold flex items-center gap-1.5 transition"
-                  >
-                    <MessageSquarePlus className="w-3.5 h-3.5" />
-                    <span>Update</span>
-                  </button>
+                  {/* Hidden on a view-only account. The server refuses the write
+                      anyway; a button that always answers 403 is worse than none. */}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenLiveUpdate(d)}
+                      className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded text-xs font-semibold flex items-center gap-1.5 transition"
+                    >
+                      <MessageSquarePlus className="w-3.5 h-3.5" />
+                      <span>Update</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onOpenHistory(d)}
@@ -1504,7 +1536,7 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
                     <History className="w-3.5 h-3.5" />
                     <span>Audit ({d.updateHistory?.length || 1})</span>
                   </button>
-                  {onOpenEditDetails && (
+                  {canEdit && onOpenEditDetails && (
                     <button
                       type="button"
                       onClick={() => onOpenEditDetails(d)}

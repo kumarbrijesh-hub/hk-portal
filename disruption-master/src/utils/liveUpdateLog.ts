@@ -17,10 +17,40 @@
 import { Disruption, DisruptionUpdateHistory } from '../types';
 import { hoursBetween } from './dateUtils';
 
-/** Oldest first, so the log reads top to bottom in the order things happened. */
+/**
+ * Whether an update actually says something.
+ *
+ * Trimming to non-empty is not enough. Posting used to demand a live update
+ * sentence before it would save at all, and the way round that was to type a
+ * single dot - so the log carries entries whose whole text is "." or "-" or
+ * ",". Those read out as "Internet issue on the store, ." in the column and in
+ * the report, which is the stray punctuation that was reported. An update has
+ * content when it has at least one letter or digit in it; punctuation on its
+ * own is somebody getting past a form, not an account of the disruption.
+ *
+ * They are only hidden, never deleted - the audit trail still shows every one
+ * of them against the POC who saved it, which is the point of having it.
+ */
+function hasReadableContent(text?: string): boolean {
+  return /[\p{L}\p{N}]/u.test(text || '');
+}
+
+/**
+ * Oldest first, so the log reads top to bottom in the order things happened.
+ *
+ * Two kinds of entry are left out. Entries marked auditOnly are the server's
+ * own record of an administrative correction - an owner fixing a CC FRT or RAC
+ * FRT figure - and are not an account of the disruption; letting one through
+ * put "Owner corrected the response time..." into the Live Update column and
+ * from there into the report, where it read to everyone downstream as a site
+ * update. Entries with no readable content are the dots and dashes described
+ * above. Both stay in the audit trail, which is where a change of either kind
+ * is meant to be read.
+ */
 function orderedHistory(d: Disruption): DisruptionUpdateHistory[] {
   return [...(d.updateHistory || [])]
-    .filter((u) => (u.updateText || '').trim())
+    .filter((u) => !u.auditOnly)
+    .filter((u) => hasReadableContent(u.updateText))
     .sort((a, b) => (a.updatedAt || '').localeCompare(b.updatedAt || ''));
 }
 
@@ -48,8 +78,12 @@ export interface LiveUpdateEntry {
 export function liveUpdateEntries(d: Disruption): LiveUpdateEntry[] {
   const history = orderedHistory(d);
   if (history.length === 0) {
+    // Same content test as the history, or a record whose only update is a dot
+    // would come back through the fallback having just been filtered out.
     const latest = oneLine(d.latestLiveUpdate);
-    return latest ? [{ updatedAt: (d.lastUpdatedAt || '').trim(), text: latest }] : [];
+    return hasReadableContent(latest)
+      ? [{ updatedAt: (d.lastUpdatedAt || '').trim(), text: latest }]
+      : [];
   }
   return history.map((u) => ({
     updatedAt: (u.updatedAt || '').trim(),

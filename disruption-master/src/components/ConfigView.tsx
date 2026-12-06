@@ -19,6 +19,7 @@ import {
   Check,
   X,
   Lock,
+  Eye,
 } from 'lucide-react';
 import {
   AppConfig,
@@ -95,6 +96,17 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
   const [statusOptions, setStatusOptions] = useState<string[]>(statusOptionsFrom(config));
   const [newStatus, setNewStatus] = useState('');
   const [statusError, setStatusError] = useState<string | null>(null);
+  /**
+   * View-only addresses, one per line while they are being edited.
+   *
+   * A textarea rather than a chip list on purpose: granting access to a handful
+   * of people at once is a paste from a message, and the normalising - trim,
+   * lower-case, de-duplicate - happens on the server so the stored list and the
+   * check can never drift apart.
+   */
+  const [viewerEmailsText, setViewerEmailsText] = useState<string>(
+    (config.viewerEmails ?? []).join('\n')
+  );
   const [newIssueCategory, setNewIssueCategory] = useState('');
   const [newSubIssueInput, setNewSubIssueInput] = useState('');
   const [selectedIssueCategory, setSelectedIssueCategory] = useState<string>(
@@ -152,6 +164,12 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
         columnMapping,
         issueMaster,
         statusOptions,
+        // Split on newlines and commas, so a list pasted either way works. The
+        // server trims, lower-cases and de-duplicates it.
+        viewerEmails: viewerEmailsText
+          .split(/[\n,;]+/)
+          .map((v) => v.trim())
+          .filter(Boolean),
       };
 
       await onSaveConfig(updatedConfig);
@@ -316,6 +334,43 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
           here that locks people out if it goes wrong, so it should not be found
           by scrolling past a dozen sheet settings. Renders for the owner only. */}
       <PasswordCard isOwner={isOwner} />
+
+      {/* Who may only look. Next to the password on purpose: the two together
+          are the whole of "who can get in and what can they do". */}
+      {isOwner && (
+        <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Eye className="w-4 h-4 text-sky-600" />
+                View-only access
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                These addresses can read every board and download every report and export, and
+                cannot create, edit or post updates. Everyone else who signs in keeps full edit
+                access.
+              </p>
+            </div>
+          </div>
+
+          <textarea
+            id="viewer-emails"
+            rows={4}
+            value={viewerEmailsText}
+            onChange={(e) => setViewerEmailsText(e.target.value)}
+            placeholder={'one address per line\nname@company.com'}
+            spellCheck={false}
+            className="w-full p-2.5 text-xs font-mono rounded-lg border border-slate-300 focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
+          />
+
+          <p className="text-[11px] text-slate-500">
+            One address per line (commas work too). Saved with the rest of this page by{' '}
+            <strong className="text-slate-700">Save Configuration</strong> at the bottom. The owner
+            account cannot be made view-only — that is deliberate, so a typo here can never lock the
+            console's owner out of it.
+          </p>
+        </div>
+      )}
 
       {/* Sync Diagnostics & Status Card */}
       <div className="bg-slate-900 text-white rounded-xl shadow-xs border border-slate-800 p-5 grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">

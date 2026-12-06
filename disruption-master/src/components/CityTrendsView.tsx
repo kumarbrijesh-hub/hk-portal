@@ -6,6 +6,7 @@ import {
   Image as ImageIcon,
   Info,
   LineChart as LineChartIcon,
+  LayoutGrid,
   Table as TableIcon,
   Truck,
 } from 'lucide-react';
@@ -23,6 +24,16 @@ import {
   TrendDimension,
   TrendMetric,
 } from '../utils/cityTrends';
+import {
+  availableValues,
+  buildDailyTrendMatrix,
+  BREAKDOWN_LABELS,
+  DAY_NIGHT_NOTE,
+  formatMetric,
+  MATRIX_METRICS,
+  TrendBreakdown,
+} from '../utils/dailyTrendMatrix';
+import { TrendMatrix } from './TrendMatrix';
 import { exportActiveReportToPNG } from '../utils/reportExport';
 import { formatReportGeneratedTimestamp, getReportFileTimestamp } from '../utils/dateUtils';
 
@@ -69,6 +80,16 @@ const DEFAULT_WEEKS = 8;
 
 const METRIC_ORDER: TrendMetric[] = ['disruptions', 'instances', 'hours'];
 
+/**
+ * How many days of columns the grid opens with, and the windows on offer.
+ *
+ * Three weeks fits a wide screen without scrolling and covers "this week and
+ * the two before it", which is the comparison people actually make. Longer
+ * windows are there, and scroll.
+ */
+const DEFAULT_DAY_WINDOW = 21;
+const DAY_WINDOW_OPTIONS = [7, 14, 21, 30, 60, 90];
+
 function csvCell(value: string | number): string {
   return `"${String(value).replace(/"/g, '""')}"`;
 }
@@ -87,10 +108,53 @@ export const CityTrendsView: React.FC<CityTrendsViewProps> = ({ disruptions }) =
   const [isGeneratingPng, setIsGeneratingPng] = useState(false);
   const [exportNote, setExportNote] = useState<string | null>(null);
 
+  /**
+   * Which of the two readings is on screen.
+   *
+   * The grid opens by default. It is the one that answers "what has been
+   * happening", measure by measure and day by day, which is the question asked
+   * every morning; the weekly lines answer the narrower "is this city's count
+   * trending up", which is worth keeping but is not the front page.
+   */
+  const [viewMode, setViewMode] = useState<'matrix' | 'lines'>('matrix');
+  const [breakdown, setBreakdown] = useState<TrendBreakdown>('overall');
+  const [matrixCities, setMatrixCities] = useState<string[]>([]);
+  const [matrixVendors, setMatrixVendors] = useState<string[]>([]);
+  const [matrixGroups, setMatrixGroups] = useState<string[]>([]);
+  const [dayWindow, setDayWindow] = useState<number>(DEFAULT_DAY_WINDOW);
+
   const weeks = useMemo(() => availableWeeks(disruptions), [disruptions]);
   const weekOptions = useMemo(() => weeks.map((w) => w.shortLabel), [weeks]);
   const cityOptions = useMemo(() => availableGroups(disruptions, 'city'), [disruptions]);
+  const vendorOptions = useMemo(() => availableValues(disruptions, 'vendor'), [disruptions]);
   const groupOptions = useMemo(() => availableGroups(disruptions, dimension), [disruptions, dimension]);
+  /** The blocks the grid can be split into, once a breakdown is chosen. */
+  const matrixGroupOptions = useMemo(
+    () => (breakdown === 'overall' ? [] : availableValues(disruptions, breakdown)),
+    [disruptions, breakdown]
+  );
+
+  // Changing what the grid is split by invalidates whichever blocks were picked,
+  // and clears the scope filter that just stopped being shown - a filter still
+  // narrowing the data from behind a control nobody can see is the worst kind
+  // of wrong number.
+  useEffect(() => {
+    setMatrixGroups([]);
+    if (breakdown === 'city') setMatrixCities([]);
+    if (breakdown === 'vendor') setMatrixVendors([]);
+  }, [breakdown]);
+
+  const matrix = useMemo(
+    () =>
+      buildDailyTrendMatrix(disruptions, {
+        breakdown,
+        groups: matrixGroups,
+        cities: matrixCities,
+        vendors: matrixVendors,
+        days: dayWindow,
+      }),
+    [disruptions, breakdown, matrixGroups, matrixCities, matrixVendors, dayWindow]
+  );
 
   // Open on the most recent weeks rather than on everything: a year of history
   // in one line chart is a scribble.
@@ -186,7 +250,50 @@ export const CityTrendsView: React.FC<CityTrendsViewProps> = ({ disruptions }) =
     }
   };
 
+  /**
+   * The grid, as the same shape on disk as on screen.
+   *
+   * Week number above the date, one row per measure, the window total next to
+   * the label - so a spreadsheet opened from this reads like the page it came
+   * from rather than like a dump that has to be pivoted first. Blocks are
+   * stacked with their heading, the way they stack on screen.
+   */
+  const downloadMatrixCsv = () => {
+    const lines: string[] = [];
+    const dayCols = matrix.days.map((d) => d.dateKey);
+
+    for (const group of matrix.groups) {
+      if (breakdown !== 'overall') lines.push(csvCell(group.label));
+      lines.push(['Week No', '', ...matrix.days.map((d) => d.isoWeek ?? '')].map(csvCell).join(','));
+      lines.push(['Date', 'Whole window', ...matrix.days.map((d) => d.label)].map(csvCell).join(','));
+      for (const spec of MATRIX_METRICS) {
+        const row = group.cells.get(spec.key);
+        lines.push(
+          [
+            csvCell(spec.label),
+            csvCell(formatMetric(group.period.get(spec.key) ?? null, spec)),
+            ...dayCols.map((key) => csvCell(formatMetric(row?.get(key) ?? null, spec))),
+          ].join(',')
+        );
+      }
+      lines.push('');
+    }
+    lines.push(csvCell(DAY_NIGHT_NOTE));
+
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Daily_Metrics_${breakdown}_${getReportFileTimestamp()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const handleDownloadCsv = () => {
+    if (viewMode === 'matrix') {
+      downloadMatrixCsv();
+      return;
+    }
     const header = [dimensionLabel, ...report.weeks.map((w) => `W${w.isoWeek}`), 'Total'];
     const lines = [header.map(csvCell).join(',')];
     for (const row of report.rows) {
@@ -217,9 +324,11 @@ export const CityTrendsView: React.FC<CityTrendsViewProps> = ({ disruptions }) =
               <LineChartIcon className="w-5 h-5 text-sky-300" />
             </div>
             <div>
-              <h2 className="text-lg font-black uppercase tracking-wider text-white">City &amp; Vendor Trend</h2>
+              <h2 className="text-lg font-black uppercase tracking-wider text-white">Trend Dashboard</h2>
               <p className="text-xs text-slate-400">
-                Week by week, by ISO week number — where it is getting worse, and who it belongs to.
+                {viewMode === 'matrix'
+                  ? 'Every measure, day by day — overall, city-wise or vendor-wise.'
+                  : 'Week by week, by ISO week number — where it is getting worse, and who it belongs to.'}
               </p>
             </div>
           </div>
@@ -256,6 +365,135 @@ export const CityTrendsView: React.FC<CityTrendsViewProps> = ({ disruptions }) =
         {/* Filters: one row, above everything they scope. */}
         <div className="px-6 py-4 bg-slate-50 border-b border-slate-200" data-export-exclude="true">
           <div className="flex flex-wrap items-start gap-4">
+            {/* Which reading is on screen. First control in the row, because
+                everything after it belongs to one mode or the other. */}
+            <div className="flex flex-col gap-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">View</span>
+              <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
+                <button
+                  id="trend-view-matrix"
+                  type="button"
+                  onClick={() => setViewMode('matrix')}
+                  title="Every measure, day by day"
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition cursor-pointer ${
+                    viewMode === 'matrix' ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  Daily metrics
+                </button>
+                <button
+                  id="trend-view-lines"
+                  type="button"
+                  onClick={() => setViewMode('lines')}
+                  title="One measure, week over week, as lines"
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition cursor-pointer ${
+                    viewMode === 'lines' ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <LineChartIcon className="w-3.5 h-3.5" />
+                  Weekly lines
+                </button>
+              </div>
+            </div>
+
+            {viewMode === 'matrix' && (
+              <>
+                <div className="flex flex-col gap-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Break down by
+                  </span>
+                  <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
+                    {(['overall', 'city', 'vendor'] as TrendBreakdown[]).map((b) => (
+                      <button
+                        key={b}
+                        id={`trend-breakdown-${b}`}
+                        type="button"
+                        onClick={() => setBreakdown(b)}
+                        title={BREAKDOWN_LABELS[b]}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition cursor-pointer ${
+                          breakdown === b ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {b === 'overall' ? (
+                          <LayoutGrid className="w-3.5 h-3.5" />
+                        ) : b === 'city' ? (
+                          <Building2 className="w-3.5 h-3.5" />
+                        ) : (
+                          <Truck className="w-3.5 h-3.5" />
+                        )}
+                        {b === 'overall' ? 'Overall' : b === 'city' ? 'City' : 'Vendor'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Only offered once there is something to split into blocks. */}
+                {breakdown !== 'overall' && (
+                  <MultiSelect
+                    id="trend-matrix-group-select"
+                    label={breakdown === 'city' ? 'Which cities' : 'Which vendors'}
+                    options={matrixGroupOptions}
+                    selected={matrixGroups}
+                    onChange={setMatrixGroups}
+                    allLabel={breakdown === 'city' ? 'All cities' : 'All vendors'}
+                    searchable
+                  />
+                )}
+
+                {/* The scope filters, minus whichever one the breakdown is
+                    already doing - two city controls side by side ("which
+                    cities" and "within cities") is one control too many, and
+                    the reader has to work out which is which. */}
+                {breakdown !== 'city' && (
+                  <MultiSelect
+                    id="trend-matrix-city-select"
+                    label="Within cities"
+                    options={cityOptions}
+                    selected={matrixCities}
+                    onChange={setMatrixCities}
+                    allLabel="All cities"
+                    searchable
+                  />
+                )}
+
+                {breakdown !== 'vendor' && (
+                  <MultiSelect
+                    id="trend-matrix-vendor-select"
+                    label="Within vendors"
+                    options={vendorOptions}
+                    selected={matrixVendors}
+                    onChange={setMatrixVendors}
+                    allLabel="All vendors"
+                    searchable
+                  />
+                )}
+
+                <div className="flex flex-col gap-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Days shown
+                  </span>
+                  <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
+                    {DAY_WINDOW_OPTIONS.map((n) => (
+                      <button
+                        key={n}
+                        id={`trend-days-${n}`}
+                        type="button"
+                        onClick={() => setDayWindow(n)}
+                        className={`px-2.5 py-1.5 rounded-md text-xs font-bold transition cursor-pointer ${
+                          dayWindow === n ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {viewMode === 'lines' && (
+              <>
             <div className="flex flex-col gap-1">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Group by</span>
               <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
@@ -352,6 +590,8 @@ export const CityTrendsView: React.FC<CityTrendsViewProps> = ({ disruptions }) =
                 {showTable ? 'Hide numbers' : 'Show numbers'}
               </button>
             </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -361,11 +601,71 @@ export const CityTrendsView: React.FC<CityTrendsViewProps> = ({ disruptions }) =
             <BrandMark size="sm" />
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
               <CalendarRange className="w-3.5 h-3.5 text-slate-400" />
-              {report.weeks.length} week{report.weeks.length === 1 ? '' : 's'} · generated{' '}
-              {formatReportGeneratedTimestamp()}
+              {viewMode === 'matrix' ? (
+                <>
+                  {matrix.days.length} day{matrix.days.length === 1 ? '' : 's'}
+                  {matrix.groups.length > 1 ? ` · ${matrix.groups.length} blocks` : ''} · generated{' '}
+                  {formatReportGeneratedTimestamp()}
+                </>
+              ) : (
+                <>
+                  {report.weeks.length} week{report.weeks.length === 1 ? '' : 's'} · generated{' '}
+                  {formatReportGeneratedTimestamp()}
+                </>
+              )}
             </span>
           </div>
 
+          {viewMode === 'matrix' && (
+            <div className="p-5 space-y-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Daily metrics
+                    {breakdown === 'overall' ? '' : `, ${breakdown === 'city' ? 'city' : 'vendor'}-wise`}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Newest day first. Each disruption counts on the day it started, with its whole
+                    downtime against that day.
+                  </p>
+                </div>
+                {/* The ramp, said once, so a tint never has to be guessed at. */}
+                <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
+                  <span className="font-semibold uppercase tracking-wider">Better</span>
+                  {[1, 2, 3, 4, 5].map((band) => (
+                    <span
+                      key={band}
+                      className={`dms-heat-${band} inline-block w-6 h-3.5 rounded-sm border border-slate-200`}
+                    />
+                  ))}
+                  <span className="font-semibold uppercase tracking-wider">Worse</span>
+                  <span className="ml-1">(within each row)</span>
+                </div>
+              </div>
+
+              <TrendMatrix matrix={matrix} showGroupHeadings={breakdown !== 'overall'} />
+
+              <div className="flex items-start gap-2 rounded-lg bg-blue-50 border border-blue-200 px-3 py-2">
+                <Info className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />
+                <p className="text-[11px] text-slate-700 leading-relaxed">
+                  {DAY_NIGHT_NOTE} MTTR averages only the disruptions that have actually closed, so
+                  it reads as a dash on a day where nothing has;{' '}
+                  <strong>Mean Downtime</strong> includes the ones still open, which is why the two
+                  differ. Colour is ranked inside each row, so a row where every day is the same —
+                  all zeroes included — stays calm.
+                  {matrix.undatedRecords > 0 && (
+                    <>
+                      {' '}
+                      {matrix.undatedRecords} row{matrix.undatedRecords === 1 ? '' : 's'} have no
+                      readable start time and are not on any day.
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {viewMode === 'lines' && (
           <div className="p-5">
             <LineTrendChart
               categories={categories}
@@ -481,6 +781,7 @@ export const CityTrendsView: React.FC<CityTrendsViewProps> = ({ disruptions }) =
               </div>
             )}
           </div>
+          )}
         </div>
       </div>
     </div>

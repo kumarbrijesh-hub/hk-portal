@@ -49,6 +49,7 @@ import {
   bulkUploadOutlets,
   deleteDisruption,
 } from './services/api';
+import { Eye } from 'lucide-react';
 import { DEFAULT_CONFIG } from './data/defaultConfig';
 import { applyTheme, initialTheme, storeTheme, ThemeMode } from './utils/theme';
 import { BrandMark } from './components/BrandMark';
@@ -167,6 +168,29 @@ function LoginScreen({ auth, onSignedIn }: { auth: AuthState; onSignedIn: () => 
 }
 
 /** A feed that has not reported yet. Never claims a sync that did not happen. */
+/**
+ * What stands in for the create form on a view-only account.
+ *
+ * An empty space where the form was reads as something broken. Saying what the
+ * account can and cannot do, and who to ask, is shorter than the support
+ * message it saves.
+ */
+function ViewOnlyNotice() {
+  return (
+    <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-5 py-4 flex items-start gap-3">
+      <Eye className="w-5 h-5 text-sky-600 shrink-0 mt-0.5" />
+      <div className="text-sm">
+        <p className="font-semibold text-sky-900">View-only access</p>
+        <p className="text-sky-800/90 mt-0.5 text-xs leading-relaxed">
+          You can read every board and download every report and export. Creating disruptions,
+          posting live updates and editing records are turned off for this account — ask the owner
+          if you need edit access.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function idleStatus(): SyncStatus {
   return {
     lastSyncTime: null,
@@ -262,6 +286,16 @@ export default function App() {
   const sessionUser: SessionUser | null = auth?.user ?? null;
   const currentUser = sessionUser?.name ?? '';
   const isOwner = sessionUser?.role === 'owner';
+  /**
+   * View-only accounts read and export; they do not write.
+   *
+   * The server refuses every write for them regardless of what is on screen -
+   * that is where access control lives. This flag is only so the console stops
+   * offering buttons that would come back 403, which is a worse experience than
+   * not showing them.
+   */
+  const isViewer = sessionUser?.role === 'viewer';
+  const canEdit = !isViewer;
   // One place decides the list, so the form and the modal cannot disagree.
   const configuredStatusOptions = useMemo(() => statusOptionsFrom(config), [config]);
 
@@ -570,6 +604,7 @@ export default function App() {
         themeMode={themeMode}
         onToggleTheme={handleToggleTheme}
         isOwner={isOwner}
+        canEdit={canEdit}
       />
 
       {/* Main App Body — full desktop width, no 1280px cap. */}
@@ -577,17 +612,21 @@ export default function App() {
         {/* TAB 1: LIVE TRACKER */}
         {activeTab === 'liveTracker' && (
           <div className="space-y-8">
-            {/* Form */}
-            <LiveTrackerForm
-              outlets={outlets}
-              issueMaster={config.issueMaster}
-              statusOptions={configuredStatusOptions}
-              currentUser={currentUser}
-              currentUserEmail={sessionUser?.email ?? ''}
-              existingDisruptions={disruptions}
-              onSubmitSuccess={handleDisruptionCreated}
-              onOpenSyncModal={() => setIsSyncSheetModalOpen(true)}
-            />
+            {/* Form — nothing to show an account that cannot create. */}
+            {canEdit ? (
+              <LiveTrackerForm
+                outlets={outlets}
+                issueMaster={config.issueMaster}
+                statusOptions={configuredStatusOptions}
+                currentUser={currentUser}
+                currentUserEmail={sessionUser?.email ?? ''}
+                existingDisruptions={disruptions}
+                onSubmitSuccess={handleDisruptionCreated}
+                onOpenSyncModal={() => setIsSyncSheetModalOpen(true)}
+              />
+            ) : (
+              <ViewOnlyNotice />
+            )}
 
             {/* Live Table */}
             <LiveTrackerTable
@@ -596,6 +635,7 @@ export default function App() {
               onOpenHistory={setSelectedDisruptionForHistory}
               onOpenEditDetails={setSelectedDisruptionForEdit}
               isOwner={isOwner}
+              canEdit={canEdit}
               onDeleteDisruption={handleDeleteDisruption}
             />
           </div>
@@ -608,6 +648,7 @@ export default function App() {
             onOpenLiveUpdate={setSelectedDisruptionForUpdate}
             onOpenHistory={setSelectedDisruptionForHistory}
             onOpenEditDetails={setSelectedDisruptionForEdit}
+            canEdit={canEdit}
             onRefreshData={loadInitialData}
           />
         )}
@@ -619,6 +660,7 @@ export default function App() {
             onOpenLiveUpdate={setSelectedDisruptionForUpdate}
             onOpenHistory={setSelectedDisruptionForHistory}
             onOpenEditDetails={setSelectedDisruptionForEdit}
+            canEdit={canEdit}
             onRefreshData={loadInitialData}
           />
         )}
@@ -665,7 +707,10 @@ export default function App() {
       </main>
 
       {/* Operational Modal: Add Live Update */}
-      {selectedDisruptionForUpdate && (
+      {/* canEdit as well as the selection: belt and braces, so a view-only
+          account cannot reach a write dialog even if a control is added
+          later and somebody forgets to gate it. */}
+      {canEdit && selectedDisruptionForUpdate && (
         <LiveUpdateModal
           disruption={selectedDisruptionForUpdate}
           currentUser={currentUser}
@@ -693,7 +738,7 @@ export default function App() {
 
       {/* Correct the Bucket / Ticket ID on a record already on the board. Open
           to the whole team: both fields are reversible and attributed. */}
-      {selectedDisruptionForEdit && (
+      {canEdit && selectedDisruptionForEdit && (
         <EditDetailsModal
           disruption={selectedDisruptionForEdit}
           currentUser={currentUser}

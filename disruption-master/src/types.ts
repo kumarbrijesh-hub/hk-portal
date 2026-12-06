@@ -169,7 +169,14 @@ export function isOnActiveBoard(status: CurrentStatus | string): boolean {
   return isDisruptionActive(status) && !isAutoDisabled(status);
 }
 
-export type UserRole = 'owner' | 'member';
+/**
+ * What a signed-in address may do.
+ *
+ *   owner  - everything, plus the owner-only controls.
+ *   member - the working account: create, update, edit.
+ *   viewer - reads and exports, writes nothing.
+ */
+export type UserRole = 'owner' | 'member' | 'viewer';
 
 /** The signed-in operator, as reported by /api/auth/me. */
 export interface SessionUser {
@@ -226,6 +233,19 @@ export interface DisruptionUpdateHistory {
   isEdited?: boolean;
   editedBy?: string;
   editedAt?: string;
+  /**
+   * A record of an administrative correction rather than something somebody
+   * posted as a live update.
+   *
+   * The audit trail and the Live Update log are the same array, and that is
+   * deliberate - one write, one history. But they are read for different
+   * reasons: the audit trail answers "who changed what", the Live Update log
+   * answers "what is happening at the store", and it is the second one that
+   * goes out in the report. An owner fixing a response-time figure belongs in
+   * the first and nowhere near the second, so an entry the server writes for
+   * its own records carries this and the log skips it.
+   */
+  auditOnly?: boolean;
 }
 
 export interface Disruption {
@@ -432,6 +452,13 @@ export interface AppConfig {
   autoSyncEnabled: boolean;
   /** The three feeds, each with its own sheet, tab and on/off switch. */
   sources: SheetSources;
+  /**
+   * Addresses given view-only access: they read and export everything and
+   * write nothing. Owner-editable, because access has to be grantable and
+   * revocable without a redeploy. Absent on configurations saved before the
+   * role existed, which is why every reader treats it as optional.
+   */
+  viewerEmails?: string[];
 }
 
 /**

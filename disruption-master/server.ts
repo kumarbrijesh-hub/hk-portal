@@ -228,13 +228,60 @@ const SESSION_SECRET = (() => {
   }
 })();
 
-export type UserRole = 'owner' | 'member';
+/**
+ * What a signed-in address may do.
+ *
+ *   owner  - everything, plus the controls nobody else gets: the config, the
+ *            store master, the sign-in password, deleting a record, moving a
+ *            Disruption ID and correcting a CC FRT / RAC FRT figure.
+ *   member - the working account: create disruptions, post updates, edit.
+ *   viewer - reads and exports, writes nothing at all.
+ *
+ * Viewer exists because the console is shared wider than the people who run it.
+ * Everyone past sign-in could previously write, so sharing a link to show
+ * somebody the board also handed them the board.
+ */
+export type UserRole = 'owner' | 'member' | 'viewer';
 
 export interface SessionUser {
   email: string;
   name: string;
   contact: string;
   role: UserRole;
+}
+
+/**
+ * The two writes a view-only account keeps: signing out, and its own display
+ * name. Everything else that changes data is refused.
+ *
+ * Paths are relative to the /api mount, the way express reports req.path inside
+ * app.use('/api', ...).
+ */
+const VIEWER_WRITES_ALLOWED = new Set(['/auth/logout', '/users/me']);
+
+export const VIEWER_WRITE_REFUSED_MESSAGE =
+  'This account has view-only access. You can read and export everything, but not create or change records. Ask the owner for edit access.';
+
+/**
+ * Whether this request is a write a view-only account may not make.
+ *
+ * A pure function on purpose: it is the whole of the rule, so it can be tested
+ * directly rather than through a running server, and the middleware around it
+ * stays small enough to read in one go.
+ *
+ * Reads pass whatever the role - reading and exporting is the point of the
+ * role. Anything other than a viewer passes too; owner and member keep what
+ * they had.
+ */
+export function viewerWriteRefused(
+  method: string,
+  path: string,
+  role: UserRole | undefined
+): boolean {
+  if (role !== 'viewer') return false;
+  const verb = method.toUpperCase();
+  if (verb === 'GET' || verb === 'HEAD' || verb === 'OPTIONS') return false;
+  return !VIEWER_WRITES_ALLOWED.has(path);
 }
 
 /** Keeps sign-in logs readable without writing whole addresses to the log. */
@@ -253,8 +300,24 @@ function isAllowedEmail(email: string): boolean {
 /** The status these records used to carry before it was given the right name. */
 const LEGACY_ADMIN_ISSUE_STATUS = 'Known Admin Issue';
 
+/**
+ * The role an address carries.
+ *
+ * Owner comes from the deployment, which is the one thing that must not be
+ * editable from inside the app - an account that could promote itself is not a
+ * permission system. View-only comes from the config, which only the owner can
+ * write, so access can be handed out and taken back without a redeploy.
+ *
+ * Owner wins if an address somehow appears on both lists: locking the owner out
+ * of their own console through a typo in a text box is not a failure mode worth
+ * having.
+ */
 function roleFor(email: string): UserRole {
-  return OWNER_EMAILS.includes(email.toLowerCase()) ? 'owner' : 'member';
+  const normalised = email.toLowerCase();
+  if (OWNER_EMAILS.includes(normalised)) return 'owner';
+  const viewers = db?.config?.viewerEmails ?? [];
+  if (viewers.some((v) => String(v).trim().toLowerCase() === normalised)) return 'viewer';
+  return 'member';
 }
 
 /** Turns kumarbrijesh@grofers.com into "Kumarbrijesh" as a first-run display name. */
@@ -412,6 +475,20 @@ function migrateConfig(stored: Partial<AppConfig>): AppConfig {
     if (!deduped.includes(required)) deduped.push(required);
   }
   merged.statusOptions = deduped;
+
+  /*
+   * View-only addresses, normalised the same way they are compared: trimmed,
+   * lower-cased, de-duplicated, blanks dropped. Doing it here means the stored
+   * list and the check can never disagree over a stray capital or a trailing
+   * space - which would read to the owner as "I granted it and it did nothing".
+   */
+  merged.viewerEmails = Array.from(
+    new Set(
+      (merged.viewerEmails ?? [])
+        .map((v) => String(v).trim().toLowerCase())
+        .filter(Boolean)
+    )
+  );
 
   return merged;
 }
@@ -1788,6 +1865,21 @@ async function startServer() {
     next();
   });
 
+  /**
+   * One gate for every write, rather than a check on each route.
+   *
+   * Hiding the buttons is not access control - the endpoints took a
+   * hand-written call from any signed-in address, which is exactly how the CC
+   * FRT permission ended up open while the form looked shut. This sits above
+   * all of them, so a route added later is view-only by default instead of
+   * being forgotten.
+   */
+  app.use('/api', (req, res, next) => {
+    const user = res.locals.user as SessionUser | undefined;
+    if (!viewerWriteRefused(req.method, req.path, user?.role)) return next();
+    return res.status(403).json({ error: VIEWER_WRITE_REFUSED_MESSAGE });
+  });
+
   /** The signed-in user on a guarded route. */
   const actor = (res: express.Response): SessionUser => res.locals.user as SessionUser;
 
@@ -2608,6 +2700,9 @@ async function startServer() {
         updatedAt: formattedIST,
         previousStatus: existing.currentStatus,
         newStatus: existing.currentStatus,
+        // Record-keeping, not a site update. The Live Update log and the
+        // report skip this; the audit trail keeps it.
+        auditOnly: true,
       });
     }
 

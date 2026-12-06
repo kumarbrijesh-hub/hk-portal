@@ -252,3 +252,32 @@ html.dark .text-purple-900, html.dark .text-purple-800 { color: #d8b4fe; }
 html.dark .text-purple-700, html.dark .text-purple-600 { color: #c084fc; }
 html.dark .text-orange-900, html.dark .text-orange-800 { color: #fdba74; }
 html.dark .text-orange-700, html.dark .text-orange-600 { color: #fb923c; }
+
+/*
+ * The trend grid's heat ramp.
+ *
+ * Five bands, green through red, defined here rather than borrowed from five
+ * Tailwind families so the whole ramp - light values, dark values and the ink
+ * that has to stay readable on each - can be read and adjusted as one thing.
+ *
+ * The numbers are printed in every cell regardless, so the tint is a second
+ * encoding and never the only one; these are tuned for "which cells should my
+ * eye go to", not for carrying the reading on their own.
+ *
+ * Ink is a near-black in light mode and a light tint in dark mode, each chosen
+ * against its own band so the contrast holds at the ends of the ramp rather
+ * than only in the middle.
+ */
+.dms-heat-none { background-color: transparent; color: #64748b; }
+.dms-heat-1 { background-color: #d6f5e3; color: #0f3d2a; }
+.dms-heat-2 { background-color: #e6f6cf; color: #35421a; }
+.dms-heat-3 { background-color: #fdf0c8; color: #4a3a0c; }
+.dms-heat-4 { background-color: #fde0c2; color: #52300c; }
+.dms-heat-5 { background-color: #fbd0cc; color: #541b1b; }
+
+html.dark .dms-heat-none { background-color: transparent; color: #94a3b8; }
+html.dark .dms-heat-1 { background-color: #123528; color: #86efac; }
+html.dark .dms-heat-2 { background-color: #27351a; color: #bef264; }
+html.dark .dms-heat-3 { background-color: #3a3113; color: #fde047; }
+html.dark .dms-heat-4 { background-color: #42280f; color: #fdba74; }
+html.dark .dms-heat-5 { background-color: #3f1a1a; color: #fca5a5; }

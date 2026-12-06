@@ -29,6 +29,12 @@ interface AutoDisabledViewProps {
   onOpenLiveUpdate: (disruption: Disruption) => void;
   onOpenHistory: (disruption: Disruption) => void;
   onOpenEditDetails?: (disruption: Disruption) => void;
+  /**
+   * False on a view-only account. The server refuses every write for those
+   * regardless, so this only decides whether a control is offered - a button
+   * that always answers 403 is worse than no button.
+   */
+  canEdit?: boolean;
   onRefreshData?: () => void;
 }
 
@@ -51,6 +57,7 @@ export const AutoDisabledView: React.FC<AutoDisabledViewProps> = ({
   onOpenLiveUpdate,
   onOpenHistory,
   onOpenEditDetails,
+  canEdit = true,
   onRefreshData,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -301,14 +308,18 @@ export const AutoDisabledView: React.FC<AutoDisabledViewProps> = ({
 
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onOpenLiveUpdate(d)}
-                          title="Post an update — change the status here to send it back to Active"
-                          className="p-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white transition"
-                        >
-                          <MessageSquarePlus className="w-3.5 h-3.5" />
-                        </button>
+                        {/* Hidden on a view-only account. The server refuses the write
+                            anyway; a button that always answers 403 is worse than none. */}
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenLiveUpdate(d)}
+                            title="Post an update — change the status here to send it back to Active"
+                            className="p-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white transition"
+                          >
+                            <MessageSquarePlus className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onOpenHistory(d)}
@@ -317,7 +328,7 @@ export const AutoDisabledView: React.FC<AutoDisabledViewProps> = ({
                         >
                           <History className="w-3.5 h-3.5" />
                         </button>
-                        {onOpenEditDetails && (
+                        {canEdit && onOpenEditDetails && (
                           <button
                             type="button"
                             onClick={() => onOpenEditDetails(d)}

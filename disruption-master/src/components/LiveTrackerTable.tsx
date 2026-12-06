@@ -47,6 +47,12 @@ interface LiveTrackerTableProps {
   onOpenEditDetails?: (disruption: Disruption) => void;
   /** Delete is shown only to the owner account. */
   isOwner?: boolean;
+  /**
+   * False on a view-only account. The server refuses every write for those
+   * regardless, so this only decides whether a control is offered - a button
+   * that always answers 403 is worse than no button.
+   */
+  canEdit?: boolean;
   onDeleteDisruption?: (disruption: Disruption) => Promise<void>;
 }
 
@@ -56,6 +62,7 @@ export const LiveTrackerTable: React.FC<LiveTrackerTableProps> = ({
   onOpenHistory,
   onOpenEditDetails,
   isOwner = false,
+  canEdit = true,
   onDeleteDisruption,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -448,10 +455,25 @@ export const LiveTrackerTable: React.FC<LiveTrackerTableProps> = ({
         )}
       </div>
 
-      {/* Desktop & Tablet Table with Horizontal Scroll & Cursor Highlighting */}
-      <div className="hidden lg:block overflow-x-auto border-t border-slate-200">
+      {/*
+       * Desktop & tablet table.
+       *
+       * The header was already marked sticky and had never once stuck: the
+       * container only scrolled sideways and had no height, so there was
+       * nothing for the row to stick to and the page scrolled instead. At a few
+       * hundred incidents that means the column names leave the screen on the
+       * first flick of the wheel and every figure after that has to be counted
+       * across by hand.
+       *
+       * Capping the height makes the table its own scroll region in both
+       * directions, which is what the sticky header and the sticky first column
+       * were written for. Safe to cap here specifically because nothing
+       * screenshots this table - the PNG exports are on the Active board and the
+       * trend page, and a capped region would be clipped in a capture.
+       */}
+      <div className="hidden lg:block max-h-[72vh] overflow-auto border-t border-slate-200">
         <table className="w-full text-left text-xs border-collapse">
-          <thead className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200 sticky top-0 z-10">
+          <thead className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200 sticky top-0 z-30">
             <tr>
               <th
                 onClick={() => toggleSort('disruptionId')}
@@ -611,9 +633,19 @@ export const LiveTrackerTable: React.FC<LiveTrackerTableProps> = ({
                           {repeatBadgeLabel(repeat)}
                         </div>
                       )}
-                      <div className="font-mono font-semibold text-slate-800">{d.outletId}</div>
-                      <div className="text-[11px] text-slate-600 truncate max-w-[150px]" title={d.storeName}>
+                      {/* Store name leads, at a size that can be read down a
+                          long list. It was the small grey second line under the
+                          outlet ID, which is the opposite of how anybody scans
+                          this table - and the same way round as the Active
+                          board, so the two read alike. */}
+                      <div
+                        className="text-sm font-bold text-slate-900 truncate max-w-[210px]"
+                        title={d.storeName}
+                      >
                         {d.storeName}
+                      </div>
+                      <div className="font-mono text-[11px] font-semibold text-slate-500 mt-0.5">
+                        {d.outletId}
                       </div>
                     </td>
 
@@ -835,18 +867,22 @@ export const LiveTrackerTable: React.FC<LiveTrackerTableProps> = ({
                       }`}
                     >
                       <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpenLiveUpdate(d);
-                          }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-50 hover:bg-red-100 text-red-700 font-medium text-[11px] transition border border-red-200 cursor-pointer"
-                          title="Add Live Update"
-                        >
-                          <MessageSquarePlus className="w-3 h-3" />
-                          <span>Update</span>
-                        </button>
+                        {/* Hidden on a view-only account. The server refuses the write
+                            anyway; a button that always answers 403 is worse than none. */}
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenLiveUpdate(d);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-50 hover:bg-red-100 text-red-700 font-medium text-[11px] transition border border-red-200 cursor-pointer"
+                            title="Add Live Update"
+                          >
+                            <MessageSquarePlus className="w-3 h-3" />
+                            <span>Update</span>
+                          </button>
+                        )}
 
                         <button
                           type="button"
@@ -864,7 +900,7 @@ export const LiveTrackerTable: React.FC<LiveTrackerTableProps> = ({
                         {/* Bucket and Ticket ID both tend to settle after the
                             record is already on the board, so correcting them
                             is open to the whole team. */}
-                        {onOpenEditDetails && (
+                        {canEdit && onOpenEditDetails && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -981,8 +1017,14 @@ export const LiveTrackerTable: React.FC<LiveTrackerTableProps> = ({
                       </span>
                     );
                   })()}
-                  <span className="font-bold text-slate-800 block">{d.outletId}</span>
-                  <span className="text-slate-600 block text-[11px] truncate">{d.storeName}</span>
+                  {/* Same order as the table, so the card is not a different
+                      reading of the same row. */}
+                  <span className="text-sm font-bold text-slate-900 block truncate" title={d.storeName}>
+                    {d.storeName}
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold text-slate-500 block">
+                    {d.outletId}
+                  </span>
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[10px]">City / Mode</span>
@@ -1020,16 +1062,20 @@ export const LiveTrackerTable: React.FC<LiveTrackerTableProps> = ({
 
               {/* Actions */}
               <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenLiveUpdate(d);
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium text-xs transition"
-                >
-                  Add Update
-                </button>
+                {/* Hidden on a view-only account. The server refuses the write
+                    anyway; a button that always answers 403 is worse than none. */}
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenLiveUpdate(d);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium text-xs transition"
+                  >
+                    Add Update
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={(e) => {
@@ -1040,7 +1086,7 @@ export const LiveTrackerTable: React.FC<LiveTrackerTableProps> = ({
                 >
                   History
                 </button>
-                {onOpenEditDetails && (
+                {canEdit && onOpenEditDetails && (
                   <button
                     type="button"
                     onClick={(e) => {
