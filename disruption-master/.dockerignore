@@ -9,7 +9,10 @@ bun.lock
 # stack were replaced by the single srcv7 tarball; their chunks are zeroed to
 # 1 byte in the staging bucket and the image build deletes whatever is left,
 # so keeping them out of the build context costs nothing and keeps it clean.
-# srcv7.part-*.xz is deliberately NOT ignored: the build reassembles it.
+# srcv7.part-*.xz and deltav17.part-*.xz are deliberately NOT ignored: the
+# build reassembles both, srcv7 as the base tree and deltav17 over the top.
+# Note the patterns below end in .gz - the live chunk families are .xz, so a
+# pattern added here for a dead family must not be widened to .xz by habit.
 appsrc.part-*.gz
 appsrc.tar.gz
 srcpack.part-*.gz

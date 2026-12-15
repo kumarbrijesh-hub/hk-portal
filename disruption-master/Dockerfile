@@ -6,7 +6,16 @@
 # contents as JSON text, which does not round-trip ~1MB of source byte-exactly,
 # and the staging bundle has a hard size ceiling somewhere just over 700KB.
 # So the whole tree travels as one xz tarball split into 1500-byte chunks
-# (srcv7.part-000.xz ... srcv7.part-136.xz), reassembled here.
+# (srcv7.part-000.xz ... srcv7.part-136.xz), reassembled here, with any later
+# release laid over the top as its own small tarball (deltav17.part-*.xz).
+#
+# Why an overlay and not a fresh srcv7: the full tree compresses to ~205KB and a
+# release normally touches ten files, which compress to ~80KB. Re-shipping the
+# whole tree every time costs two and a half times the transfer for no gain. The
+# overlay families that preceded srcv7 were retired because each release added
+# another one until the staged bundle crossed the size ceiling - not because
+# layering is wrong. One overlay on a 343KB bundle is well inside it; the rule
+# is to fold the overlay back into srcv7 before a second one is added.
 #
 # This replaces the old srcv3 + deltav1..deltav13 overlay stack. That scheme
 # grew a new chunk family per release until the staged bundle crossed the size
@@ -45,6 +54,18 @@ RUN set -eu; \
       rm -f srcv7.tar.xz; \
       echo "srcv7: unpacked $(find src -type f | wc -l) files under src/"; \
     fi; \
+    if ls deltav17.part-*.xz >/dev/null 2>&1; then \
+      m="$(ls deltav17.part-*.xz | wc -l)"; \
+      if [ "$m" -ne 55 ]; then \
+        echo "FATAL: expected 55 deltav17 chunks, found $m" >&2; exit 1; \
+      fi; \
+      cat deltav17.part-*.xz > deltav17.tar.xz; \
+      rm -f deltav17.part-*.xz; \
+      xz -t deltav17.tar.xz; \
+      echo "deltav17: overlaying $(tar -tJf deltav17.tar.xz | wc -l) changed files"; \
+      tar -xJf deltav17.tar.xz; \
+      rm -f deltav17.tar.xz; \
+    fi; \
     rm -f appsrc.part-*.gz appsrc.tar.gz \
           srcpack.part-*.gz srcpack.tar.gz \
           srcv3.part-*.gz srcv3.tar.gz \
@@ -68,6 +89,21 @@ RUN set -eu; \
     grep -q 'viewerEmails' src/types.ts; \
     grep -q "sticky top-0 z-30" src/components/LiveTrackerTable.tsx; \
     echo "source guards: all nine items present"
+
+# Guards for the ticket-scoping fix and the three actions that shipped with it.
+RUN set -eu; \
+    grep -q 'ticketScopeKey' src/utils/ticketInstances.ts; \
+    grep -q 'describeRunMath' src/utils/ticketInstances.ts; \
+    grep -q 'otherOutlets' src/utils/ticketInstances.ts; \
+    grep -q 'ticketScopeKey' src/utils/cityTrends.ts; \
+    grep -q 'sourceOutlet' src/utils/ticketPropagation.ts; \
+    grep -q 'describeRunMath' src/components/ActiveDisruptionsView.tsx; \
+    grep -q 'last-disruption-callout' src/components/LiveTrackerForm.tsx; \
+    grep -q 'BULK_DELETE_PHRASE' src/types.ts; \
+    grep -q 'id-match-clear-log' src/components/IdMatchView.tsx; \
+    grep -q 'Create this record' src/components/IdMatchView.tsx; \
+    grep -q 'deleteAllDisruptions' src/services/api.ts; \
+    echo "source guards: ticket scoping and the three new actions present"
 
 RUN npm install --no-audit --no-fund
 RUN npm run build
