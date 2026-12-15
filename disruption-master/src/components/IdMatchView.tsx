@@ -14,8 +14,11 @@ import {
   Wand2,
   ArrowRight,
   Link2,
+  FilePlus2,
+  Trash2,
 } from 'lucide-react';
 import {
+  BULK_DELETE_PHRASE,
   Disruption,
   IdAlignMode,
   IdMatchReport,
@@ -24,12 +27,20 @@ import {
 } from '../types';
 import { buildIdMatchRows, IdMatchRow, summariseIdMatch } from '../utils/idMatch';
 import { describeMinuteGap } from '../utils/idAlignment';
-import { alignDisruptionId, fetchIdMatchReport, triggerSyncNow } from '../services/api';
+import {
+  alignDisruptionId,
+  createDisruption,
+  deleteAllDisruptions,
+  fetchIdMatchReport,
+  triggerSyncNow,
+} from '../services/api';
 import { BrandMark } from './BrandMark';
 
 interface IdMatchViewProps {
   disruptions: Disruption[];
   isOwner: boolean;
+  /** Stamped as the CC POC on a record created from a sheet row. */
+  currentUser: string;
   /** Reloads the disruption list after an ID has been changed. */
   onRefresh: () => Promise<void> | void;
 }
@@ -74,7 +85,12 @@ function prettyStart(date: string, time: string): string {
   return time ? `${label}, ${time.slice(0, 5)}` : label;
 }
 
-export const IdMatchView: React.FC<IdMatchViewProps> = ({ disruptions, isOwner, onRefresh }) => {
+export const IdMatchView: React.FC<IdMatchViewProps> = ({
+  disruptions,
+  isOwner,
+  currentUser,
+  onRefresh,
+}) => {
   const [report, setReport] = useState<IdMatchReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [rechecking, setRechecking] = useState(false);
@@ -84,6 +100,9 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({ disruptions, isOwner, 
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [tab, setTab] = useState<Tab>('unmatched');
+  const [purgeOpen, setPurgeOpen] = useState(false);
+  const [purgeText, setPurgeText] = useState('');
+  const [purging, setPurging] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -181,6 +200,77 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({ disruptions, isOwner, 
     }
   };
 
+  /**
+   * Creates the record a sheet row is pointing at, when this console has none.
+   *
+   * Half the unmatched list is not a mismatch at all: the sheet has a
+   * disruption that was never entered here, so there is no ID to re-point and
+   * "Set this time" has nothing to work with. The page said so in words and
+   * then offered no way out, which is why this screen read as a dead end.
+   *
+   * What the sheet knows is enough to open the record: the outlet and the start
+   * minute are inside the ID, and the ticket and end time come with the row. The
+   * rest - bucket, status, the live update - is operational detail only a person
+   * has, so the record is created in a plainly unfinished state for them to
+   * complete from the Live Tracker, rather than invented here.
+   *
+   * It lands on the sheet's own spelling of the ID by construction: both sides
+   * derive the ID from the same outlet and the same minute.
+   */
+  const createFromSheetRow = async (row: IdMatchRow) => {
+    if (!row.outletId || !row.sheetDate || !row.sheetTime) {
+      setError(
+        `${row.sheetDisruptionId} does not carry both an outlet and a start minute, so there is nothing to build a record from. Fix the ID in the sheet first.`
+      );
+      return;
+    }
+
+    const key = `${row.key}|create`;
+    setBusyKey(key);
+    setError(null);
+    setNotice(null);
+    try {
+      const created = await createDisruption({
+        outletId: row.outletId,
+        disruptionStartDate: row.sheetDate,
+        disruptionStartTime: row.sheetTime,
+        ccPoc: currentUser || 'Owner',
+        currentStatus: 'No Update',
+        ticketId: row.ticketId || undefined,
+        endTime: row.endTime || '',
+        latestLiveUpdate: `Created from the ${row.feedLabel} sheet row ${row.sheetDisruptionId}. Bucket, status and the real live update still to be filled in.`,
+      });
+      setNotice(
+        `${created.disruptionId} created from the sheet row. Open it in the Live Tracker and fill in the bucket, status and live update. Its CC FRT reads from the start minute to now, so on a back-dated row it will look large until the record is edited.`
+      );
+      await onRefresh();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create the record.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  /** Owner-only, typed-phrase, no undo. See the panel's own copy. */
+  const purgeEverything = async () => {
+    setPurging(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await deleteAllDisruptions(purgeText.trim().toUpperCase());
+      setNotice(result.message);
+      setPurgeOpen(false);
+      setPurgeText('');
+      await onRefresh();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not clear the log.');
+    } finally {
+      setPurging(false);
+    }
+  };
+
   if (!isOwner) {
     return (
       <div id="id-match-page" className="bg-white rounded-2xl shadow-sm border border-slate-200 p-10 text-center">
@@ -232,8 +322,80 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({ disruptions, isOwner, 
               <RefreshCw className={`w-4 h-4 ${rechecking ? 'animate-spin' : ''}`} />
               <span>{rechecking ? 'Re-reading sheets…' : 'Re-check now'}</span>
             </button>
+
+            {/* Start over. A sheet uploaded against a half-built log is often
+                quicker to clear and re-import than to unpick row by row, and
+                until now the only way was deleting records one at a time. */}
+            <button
+              id="id-match-clear-log"
+              type="button"
+              onClick={() => {
+                setPurgeOpen(!purgeOpen);
+                setPurgeText('');
+              }}
+              className="px-3.5 py-2.5 rounded-lg bg-slate-700 hover:bg-rose-700 border border-slate-600 text-slate-200 hover:text-white font-semibold text-xs transition flex items-center gap-1.5 cursor-pointer"
+              title="Delete every disruption record and start the log again"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Delete all data</span>
+            </button>
           </div>
         </div>
+
+        {/* The confirmation. Deliberately a panel and not a browser confirm():
+            the phrase has to be typed, and what survives the delete has to be
+            spelled out where it is being agreed to. */}
+        {purgeOpen && (
+          <div className="px-6 py-4 bg-rose-50 border-b-2 border-rose-300">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+              <div className="flex-1">
+                <h3 className="text-sm font-bold text-rose-900">
+                  Delete all {disruptions.length} disruption{disruptions.length === 1 ? '' : 's'}?
+                </h3>
+                <p className="text-xs text-rose-800 mt-1 max-w-3xl">
+                  Every disruption record goes, with its live-update history. There is no undo in the
+                  console - only last night's database dump on the backup volume. The outlet master,
+                  the sheet sources and the settings are <strong>not</strong> touched, so you can
+                  re-upload straight afterwards.
+                </p>
+                <div className="flex flex-wrap items-center gap-2 mt-3">
+                  <label htmlFor="id-match-purge-phrase" className="text-xs font-semibold text-rose-900">
+                    Type <span className="font-mono font-bold">{BULK_DELETE_PHRASE}</span> to confirm:
+                  </label>
+                  <input
+                    id="id-match-purge-phrase"
+                    type="text"
+                    value={purgeText}
+                    onChange={(e) => setPurgeText(e.target.value)}
+                    placeholder={BULK_DELETE_PHRASE}
+                    autoComplete="off"
+                    className="px-2.5 py-1.5 text-xs font-mono uppercase rounded border-2 border-rose-300 focus:ring-2 focus:ring-rose-500 focus:border-rose-500 bg-white text-slate-900 w-44"
+                  />
+                  <button
+                    type="button"
+                    disabled={purging || purgeText.trim().toUpperCase() !== BULK_DELETE_PHRASE}
+                    onClick={purgeEverything}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {purging ? 'Deleting…' : 'Delete everything'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPurgeOpen(false);
+                      setPurgeText('');
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-semibold text-xs transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* The headline the page exists to give: did the upload land. */}
         <div className="px-6 py-4 bg-slate-50 border-b border-slate-200">
@@ -311,6 +473,46 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({ disruptions, isOwner, 
             Fixing a row below moves the record&rsquo;s start to the minute the sheet has and regenerates its ID,
             so both sides compute the same string from then on — and the corrected start shows on the Active
             Disruption board straight away, because it is the same record.
+          </p>
+        </div>
+
+        {/* What to actually do, per kind of row. The page explained the cause
+            at length and never said which of the two buttons a given row
+            needs, which is why ten unmatched rows read as ten dead ends. */}
+        <div className="px-6 py-3 bg-slate-50 border-b border-slate-200">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+            How to clear an unmatched row
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-slate-700">
+            <div className="flex items-start gap-2">
+              <span className="mt-0.5 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold shrink-0">
+                Set this time
+              </span>
+              <p className="leading-relaxed">
+                The record exists here, only its start minute differs from the sheet&rsquo;s. One click moves
+                the start to the sheet&rsquo;s minute and regenerates the ID, and the row matches from the next
+                read. Where the nearest record is not an obvious match the button reads{' '}
+                <strong className="font-semibold">Pick a record</strong> instead — open the row and choose,
+                because a wrong pick rewrites a real incident&rsquo;s start time.
+              </p>
+            </div>
+            <div className="flex items-start gap-2">
+              <span className="mt-0.5 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold shrink-0">
+                Create this record
+              </span>
+              <p className="leading-relaxed">
+                <strong className="font-semibold">nothing logged for this outlet</strong> means there is no
+                record to re-point: the disruption was never entered in this console. Creating it opens the
+                record on the sheet&rsquo;s own outlet and start minute — so it matches by construction — with
+                the ticket and end time carried over. Bucket, status and the live update stay for you to fill
+                in from the Live Tracker.
+              </p>
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-500 mt-2.5 leading-relaxed">
+            Either way the list only changes on the next read: press{' '}
+            <strong className="font-semibold">Re-check now</strong> when you are done, or the fixed rows keep
+            showing until the next sync.
           </p>
         </div>
 
@@ -577,9 +779,32 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({ disruptions, isOwner, 
                                 Pick a record · {describeMinuteGap(closest.minuteGap)}
                               </button>
                             ) : (
-                              <span className="text-xs text-amber-700">
-                                nothing logged for {row.outletId || 'this outlet'}
-                              </span>
+                              /* No record to re-point, so the fix is to create
+                                 one. This used to be a sentence with no button
+                                 next to it, which is the single thing that made
+                                 the screen feel unfinishable. */
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={anyBusy || !row.sheetDate}
+                                  onClick={() => createFromSheetRow(row)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-xs transition flex items-center gap-1.5 cursor-pointer"
+                                  title={
+                                    row.sheetDate
+                                      ? `Create ${row.sheetDisruptionId} here, for outlet ${row.outletId} starting ${prettyStart(
+                                          row.sheetDate,
+                                          row.sheetTime
+                                        )}${row.ticketId ? ` on ticket ${row.ticketId}` : ''}. Bucket, status and the live update are filled in afterwards from the Live Tracker.`
+                                      : 'This ID carries no start minute, so there is nothing to create from it'
+                                  }
+                                >
+                                  <FilePlus2 className="w-3.5 h-3.5" />
+                                  Create this record
+                                </button>
+                                <span className="text-[11px] text-amber-700">
+                                  nothing logged for {row.outletId || 'this outlet'}
+                                </span>
+                              </div>
                             )}
                           </td>
                         </tr>

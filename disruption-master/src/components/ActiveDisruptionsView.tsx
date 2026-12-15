@@ -21,17 +21,20 @@ import {
   Sparkles,
   BellRing,
   Repeat,
+  AlertTriangle,
 } from 'lucide-react';
 import { AUDIT_HOLD_LIMIT_HOURS, Disruption, isDisruptionActive, isOnActiveBoard } from '../types';
 import { StatusBadge, BucketBadge } from './StatusBadge';
 import { LiveUpdateLog } from './LiveUpdateLog';
 import { BrandMark } from './BrandMark';
 import {
+  describeRunMath,
   hoursLabel,
   reportedDurationHours,
   runHours,
   ticketRepeatBadge,
   ticketRollupIndex,
+  ticketScopeKey,
 } from '../utils/ticketInstances';
 import {
   exportActiveReportToCSV,
@@ -286,18 +289,46 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
     const breakdownCount = breakdownDisruptions.length;
     const nonBreakdownCount = nonBreakdownDisruptions.length;
 
-    const sumDur = (rows: Disruption[]) =>
-      rows.reduce((sum, d) => sum + (calculateDurationHours(d.disruptionStartDateTime) ?? 0), 0);
-    const breakdownDur = sumDur(breakdownDisruptions);
-    const nonBreakdownDur = sumDur(nonBreakdownDisruptions);
+    // These cards have to add up to what the DUR column prints, or one screen
+    // answers "how long" two ways. They used to measure start-to-now on each
+    // row, ignoring both the end time and the earlier runs on the same ticket,
+    // while the column printed the whole fault - so the header total and the
+    // rows under it never matched.
+    //
+    // Same figure as the column now, counted once per fault: two open rows on
+    // one outlet's ticket are one incident whose hours must not be added twice.
+    const rollupDur = (rows: Disruption[]) => {
+      const counted = new Set<string>();
+      let hours = 0;
+      let incidents = 0;
+      for (const d of rows) {
+        const key = ticketScopeKey(d) || `row\u0000${d.disruptionId}`;
+        if (counted.has(key)) continue;
+        counted.add(key);
+        incidents += 1;
+        hours += reportedDurationHours(d, ticketRollups) ?? 0;
+      }
+      return { hours, incidents };
+    };
+    const breakdownRollup = rollupDur(breakdownDisruptions);
+    const nonBreakdownRollup = rollupDur(nonBreakdownDisruptions);
+    const breakdownDur = breakdownRollup.hours;
+    const nonBreakdownDur = nonBreakdownRollup.hours;
     const totalDur = breakdownDur + nonBreakdownDur;
+    // Averages divide by incidents, not rows, so they stay consistent with a
+    // total that counts a repeat once.
+    const breakdownIncidents = breakdownRollup.incidents;
+    const nonBreakdownIncidents = nonBreakdownRollup.incidents;
+    const totalIncidents = breakdownIncidents + nonBreakdownIncidents;
 
     const breakdownDurPct = totalDur > 0 ? ((breakdownDur / totalDur) * 100).toFixed(1) : '0.0';
     const nonBreakdownDurPct = totalDur > 0 ? ((nonBreakdownDur / totalDur) * 100).toFixed(1) : '0.0';
 
-    const avgDur = totalActive > 0 ? (totalDur / totalActive).toFixed(1) : '0.0';
-    const avgBreakdownDur = breakdownCount > 0 ? (breakdownDur / breakdownCount).toFixed(1) : '0.0';
-    const avgNonBreakdownDur = nonBreakdownCount > 0 ? (nonBreakdownDur / nonBreakdownCount).toFixed(1) : '0.0';
+    const avgDur = totalIncidents > 0 ? (totalDur / totalIncidents).toFixed(1) : '0.0';
+    const avgBreakdownDur =
+      breakdownIncidents > 0 ? (breakdownDur / breakdownIncidents).toFixed(1) : '0.0';
+    const avgNonBreakdownDur =
+      nonBreakdownIncidents > 0 ? (nonBreakdownDur / nonBreakdownIncidents).toFixed(1) : '0.0';
 
     // Averages over the records that actually carry a value, so a blank field
     // lowers nothing and an empty subset reads as a dash rather than zero.
@@ -326,7 +357,7 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
       avgBreakdownDur,
       avgNonBreakdownDur,
     };
-  }, [filteredActiveDisruptions]);
+  }, [filteredActiveDisruptions, ticketRollups]);
 
   const resetAllFilters = () => {
     setCityFilter('ALL');
@@ -890,7 +921,10 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
           </div>
 
           {/* Card 2: TOTAL DURATION */}
-          <div className="bg-white rounded-xl shadow-xs border-x border-b border-slate-200 border-t-4 border-t-amber-500 p-3.5 flex flex-col justify-between">
+          <div
+            className="bg-white rounded-xl shadow-xs border-x border-b border-slate-200 border-t-4 border-t-amber-500 p-3.5 flex flex-col justify-between"
+            title="Every active fault added up, using the same figure as the DUR column: a closed run counts end minus start, an open one counts up to now, and earlier runs on the same outlet's ticket are included once."
+          >
             <div className="text-center">
               <span className="text-xs font-bold text-slate-500 tracking-wider uppercase block">
                 TOTAL DURATION
@@ -1122,10 +1156,8 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
                       <td
                         className="py-3 px-3 whitespace-nowrap font-mono font-bold text-rose-600 text-xs"
                         title={
-                          ticketRuns > 1
-                            ? `${ticketRuns} runs on ticket ${rollup?.ticket} add up to ${hoursLabel(
-                                durationHours
-                              )}`
+                          rollup
+                            ? `How this number is worked out:\n${describeRunMath(rollup)}`
                             : undefined
                         }
                       >
@@ -1180,6 +1212,24 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
                                   </span>
                                 );
                               })()}
+                            {/* The same ticket number logged against another
+                                store. It is nearly always a paste or a typo,
+                                and it used to be invisible: the counts and the
+                                duration quietly merged both stores' rows into
+                                one fault. They no longer do - this says why the
+                                number here may differ from what the sheet
+                                shows, and which outlet to go and check. */}
+                            {(rollup?.otherOutlets.length ?? 0) > 0 && (
+                              <span
+                                className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-bold"
+                                title={`Ticket ${d.ticketId} is also logged under outlet ${rollup!.otherOutlets.join(
+                                  ', '
+                                )}. One ticket should belong to one store - check which row has the wrong ticket. The counts and duration on this row cover outlet ${d.outletId} only.`}
+                              >
+                                <AlertTriangle className="w-3 h-3 shrink-0" />
+                                Also on {rollup!.otherOutlets.join(', ')}
+                              </span>
+                            )}
                           </>
                         ) : (
                           <span className="text-slate-400 font-mono">—</span>
@@ -1288,6 +1338,7 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
                     // report cannot answer "how long" differently.
                     const durationHours = reportedDurationHours(d, ticketRollups);
                     const durHrs = durationHours === null ? '-' : durationHours.toFixed(1);
+                    const rollup = ticketRollups.get(d.disruptionId);
                     const hold = auditHoldState(d);
 
                     return (
@@ -1334,8 +1385,16 @@ export const ActiveDisruptionsView: React.FC<ActiveDisruptionsViewProps> = ({
                           <BucketBadge bucket={d.bucket} />
                         </td>
 
-                        {/* Dur (Hrs) in bold red */}
-                        <td className="py-3 px-3 whitespace-nowrap font-mono font-bold text-rose-600 text-xs">
+                        {/* Dur (Hrs) in bold red. Same tooltip as the standard
+                            table: the cell is a sum, so it shows its working. */}
+                        <td
+                          className="py-3 px-3 whitespace-nowrap font-mono font-bold text-rose-600 text-xs"
+                          title={
+                            rollup
+                              ? `How this number is worked out:\n${describeRunMath(rollup)}`
+                              : undefined
+                          }
+                        >
                           {durHrs}
                         </td>
 

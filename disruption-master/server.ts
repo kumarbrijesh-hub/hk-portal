@@ -27,6 +27,7 @@ import {
   UnmatchedSheetId,
   MatchedSheetId,
   IdMatchFeedTally,
+  BULK_DELETE_PHRASE,
 } from './src/types';
 import { formatDateTimeIST, formatToIST, getCurrentISTDate, hoursBetween } from './src/utils/dateUtils';
 import { deriveIssues, readIssues, readSubIssues } from './src/utils/issueTaxonomy';
@@ -2869,6 +2870,43 @@ async function startServer() {
     saveDb();
     console.log(`Disruption ${removed.disruptionId} deleted by ${actor(res).email}`);
     res.json({ message: `Disruption ${removed.disruptionId} deleted.`, disruptionId: removed.disruptionId });
+  });
+
+  /**
+   * Clears every disruption record.
+   *
+   * There is a real need for it - a sheet re-upload against a half-built log
+   * leaves a mess that is faster to start over from than to unpick - and it is
+   * the most destructive thing this console can do, so it is fenced three ways:
+   * owner only, a typed confirmation phrase in the body, and a count echoed
+   * back so the caller can see what went.
+   *
+   * It does NOT touch the outlet master, the config or the sheet sources. Those
+   * are setup, not data, and re-entering them is a different afternoon's work.
+   *
+   * No undo. The nightly dump on the backup volume is the only way back, which
+   * is exactly why the phrase has to be typed.
+   */
+  app.delete('/api/disruptions', ownerOnly, (req, res) => {
+    const confirm = String((req.body && req.body.confirm) || '').trim();
+    if (confirm !== BULK_DELETE_PHRASE) {
+      return res.status(400).json({
+        error: `This deletes every disruption record and cannot be undone. Send confirm: "${BULK_DELETE_PHRASE}" to proceed.`,
+      });
+    }
+
+    const removed = db.disruptions.length;
+    if (removed === 0) {
+      return res.json({ message: 'There was nothing to delete.', removed: 0 });
+    }
+
+    db.disruptions = [];
+    saveDb();
+    console.log(`ALL ${removed} disruption records deleted by ${actor(res).email}`);
+    res.json({
+      message: `${removed} disruption ${removed === 1 ? 'record' : 'records'} deleted. The outlet master and settings were not touched.`,
+      removed,
+    });
   });
 
   // LIVE DATA EXPORT & SYNC FOR GOOGLE SHEET "Live_data" TAB

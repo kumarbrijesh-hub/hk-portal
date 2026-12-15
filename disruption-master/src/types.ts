@@ -557,3 +557,12 @@ export interface IdMatchReport {
 
 /** How an app record should be re-pointed at a sheet's Disruption ID. */
 export type IdAlignMode = 'align' | 'idOnly';
+
+/**
+ * What an owner has to type before every disruption record is deleted.
+ *
+ * Shared between the screen and the route on purpose: a confirmation the client
+ * invents is a confirmation the server cannot enforce, and this is the one
+ * action in the console with no undo.
+ */
+export const BULK_DELETE_PHRASE = 'DELETE ALL';

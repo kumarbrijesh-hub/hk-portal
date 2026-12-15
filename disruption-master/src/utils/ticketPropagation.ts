@@ -20,8 +20,9 @@
  */
 
 import { Disruption, isAutoDisabled, isOnActiveBoard, RESOLVED_BY_FOR_STATUS } from '../types';
-import { normalizeTicket } from './ticketInstances';
+import { normalizeOutlet, normalizeTicket } from './ticketInstances';
 import { parseISTTimestamp } from './dateUtils';
+import { parseDisruptionId } from './idAlignment';
 
 /** Whether this status is one of the resolving ones. */
 export function isResolvingStatus(status: string): boolean {
@@ -42,17 +43,27 @@ export function isResolvingStatus(status: string): boolean {
  * the ticket's history, which is the whole point of keeping it.
  */
 export function supersededParkedIds(disruptions: Disruption[]): Set<string> {
-  /** ticket -> the latest start among its records that are on the Active board. */
+  /**
+   * outlet+ticket -> the latest start among its records on the Active board.
+   *
+   * The outlet is part of the key for the same reason it is in the rollups: the
+   * same ticket number does get typed against a second store, and keying on the
+   * ticket alone would let one store's open row hide another store's parked one.
+   */
   const latestActiveStart = new Map<string, number>();
+  const scope = (d: Disruption): string => {
+    const ticket = normalizeTicket(d.ticketId);
+    return ticket ? `${normalizeOutlet(d.outletId)}\u0000${ticket}` : '';
+  };
 
   for (const d of disruptions) {
-    const ticket = normalizeTicket(d.ticketId);
-    if (!ticket) continue;
+    const key = scope(d);
+    if (!key) continue;
     if (!isOnActiveBoard(d.currentStatus)) continue;
     const start = parseISTTimestamp(d.disruptionStartDateTime);
     if (start === null) continue;
-    const seen = latestActiveStart.get(ticket);
-    if (seen === undefined || start > seen) latestActiveStart.set(ticket, start);
+    const seen = latestActiveStart.get(key);
+    if (seen === undefined || start > seen) latestActiveStart.set(key, start);
   }
 
   const superseded = new Set<string>();
@@ -62,9 +73,9 @@ export function supersededParkedIds(disruptions: Disruption[]): Set<string> {
     // ID in this set would invite a caller to hide the very row the bay exists
     // to point at.
     if (!isAutoDisabled(d.currentStatus)) continue;
-    const ticket = normalizeTicket(d.ticketId);
-    if (!ticket) continue;
-    const activeStart = latestActiveStart.get(ticket);
+    const key = scope(d);
+    if (!key) continue;
+    const activeStart = latestActiveStart.get(key);
     if (activeStart === undefined) continue;
     const start = parseISTTimestamp(d.disruptionStartDateTime);
     // A row with no readable start cannot be shown to be the older one, so it
@@ -90,6 +101,13 @@ export interface PropagationChange {
 
 export interface PropagationSource {
   disruptionId: string;
+  /**
+   * The outlet the resolving row belongs to. Propagation is confined to it:
+   * the same ticket number does get typed against a second store, and filling
+   * another store's row from this one would plant an issue nobody logged there.
+   * Left out, it is read back off the Disruption ID, which encodes it.
+   */
+  outletId?: string;
   ticketId?: string;
   currentStatus: string;
   issues?: string[];
@@ -127,6 +145,9 @@ export function planTicketPropagation(
   const ticket = normalizeTicket(source.ticketId);
   if (!ticket) return [];
 
+  const sourceOutlet =
+    normalizeOutlet(source.outletId) || parseDisruptionId(source.disruptionId).outletId;
+
   const sourceSubIssues = hasAny(source.subIssues) ? source.subIssues! : [];
   const sourceIssues = hasAny(source.issues) ? source.issues! : [];
   const sourceCoverage = (source.oemCoverage ?? '').trim();
@@ -140,6 +161,7 @@ export function planTicketPropagation(
   for (const target of candidates) {
     if (target.disruptionId === source.disruptionId) continue;
     if (normalizeTicket(target.ticketId) !== ticket) continue;
+    if (sourceOutlet && normalizeOutlet(target.outletId) !== sourceOutlet) continue;
 
     const change: PropagationChange = { disruptionId: target.disruptionId, filled: [] };
 

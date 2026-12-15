@@ -14,9 +14,22 @@
  * Both answers live here so the board, the reports and the instance view cannot
  * disagree about them.
  *
- * Grouping is on the Ticket ID alone. It is the identifier the ops team keys on
- * and a ticket belongs to one store, so adding the outlet to the key would only
- * split a group apart when a store was renamed between the two records.
+ * Grouping is on the outlet AND the Ticket ID together.
+ *
+ * It used to be on the ticket alone, on the reasoning that a ticket belongs to
+ * one store. In practice it does not: the same ticket number gets typed against
+ * a second store - pasted from a chat, carried over from the row above, or
+ * raised once for a fault that hit two outlets. With the ticket as the only
+ * key, those rows joined one group, and the damage showed up as numbers nobody
+ * could explain: a store with three records read "Raised 4 times", and its
+ * duration carried a fourth run that happened somewhere else.
+ *
+ * The outlet is part of the key for that reason. A store renamed between two
+ * records still groups correctly, because the key uses the outlet ID, not the
+ * store name. What no longer groups is two different outlets - which is the
+ * point. When a ticket number does appear under more than one outlet the fact
+ * is reported (`otherOutlets`) rather than silently merged, so the board can
+ * flag it as the data-entry slip it almost always is.
  */
 
 import { Disruption } from '../types';
@@ -36,6 +49,23 @@ export function normalizeTicket(ticketId?: string): string {
   return (ticketId || '').trim().toUpperCase();
 }
 
+/** The outlet, keyed the way every other lookup in the app keys on it. */
+export function normalizeOutlet(outletId?: string): string {
+  return (outletId || '').trim().toUpperCase();
+}
+
+/**
+ * The key one fault is grouped under: outlet and ticket together.
+ *
+ * Empty when the record carries no ticket - an untagged row has nothing to be
+ * grouped with and must stand alone.
+ */
+export function ticketScopeKey(d: Disruption): string {
+  const ticket = normalizeTicket(d.ticketId);
+  if (!ticket) return '';
+  return `${normalizeOutlet(d.outletId)}\u0000${ticket}`;
+}
+
 export interface TicketRollup {
   /** The normalized ticket, or '' when the record carries none. */
   ticket: string;
@@ -49,22 +79,54 @@ export interface TicketRollup {
   priorHours: number | null;
   /** Every record added up - the answer to "how long has this been going on". */
   totalHours: number | null;
+  /**
+   * Other outlets whose records carry this same ticket number. Normally empty;
+   * anything in it is a ticket typed against more than one store, which is a
+   * data-entry slip worth showing rather than a group worth merging.
+   */
+  otherOutlets: string[];
 }
 
-/** Ticket -> its records, oldest start first. Untagged records are left out. */
-export function groupByTicket(disruptions: Disruption[]): Map<string, Disruption[]> {
+/**
+ * Outlet+ticket -> its records, oldest start first.
+ *
+ * Untagged records are left out: they have no ticket to be grouped by, and
+ * lumping every blank-ticket row together would invent a fault that does not
+ * exist.
+ */
+export function groupByTicketScope(disruptions: Disruption[]): Map<string, Disruption[]> {
   const groups = new Map<string, Disruption[]>();
   for (const d of disruptions) {
-    const ticket = normalizeTicket(d.ticketId);
-    if (!ticket) continue;
-    const list = groups.get(ticket);
+    const key = ticketScopeKey(d);
+    if (!key) continue;
+    const list = groups.get(key);
     if (list) list.push(d);
-    else groups.set(ticket, [d]);
+    else groups.set(key, [d]);
   }
   for (const list of groups.values()) {
     list.sort((a, b) => (a.disruptionStartDateTime || '').localeCompare(b.disruptionStartDateTime || ''));
   }
   return groups;
+}
+
+/**
+ * Ticket number -> every outlet it appears under.
+ *
+ * One entry per ticket in a clean data set. More than one means the same ticket
+ * was logged against two stores, and the rollup reports it so the board can say
+ * so out loud.
+ */
+export function outletsPerTicket(disruptions: Disruption[]): Map<string, string[]> {
+  const index = new Map<string, string[]>();
+  for (const d of disruptions) {
+    const ticket = normalizeTicket(d.ticketId);
+    if (!ticket) continue;
+    const outlet = normalizeOutlet(d.outletId);
+    const seen = index.get(ticket);
+    if (!seen) index.set(ticket, [outlet]);
+    else if (!seen.includes(outlet)) seen.push(outlet);
+  }
+  return index;
 }
 
 /**
@@ -92,11 +154,20 @@ export function ticketRollupFor(d: Disruption, all: Disruption[]): TicketRollup 
   // No ticket means nothing to group it with. The record stands alone, which is
   // the honest answer rather than lumping every untagged row together.
   if (!ticket) {
-    return { ticket: '', records: [d], occurrences: 1, ownHours, priorHours: null, totalHours: ownHours };
+    return {
+      ticket: '',
+      records: [d],
+      occurrences: 1,
+      ownHours,
+      priorHours: null,
+      totalHours: ownHours,
+      otherOutlets: [],
+    };
   }
 
-  const records = (groupByTicket(all).get(ticket) ?? [d]).slice();
+  const records = (groupByTicketScope(all).get(ticketScopeKey(d)) ?? [d]).slice();
   const others = records.filter((r) => r.disruptionId !== d.disruptionId);
+  const outlet = normalizeOutlet(d.outletId);
 
   return {
     ticket,
@@ -105,12 +176,14 @@ export function ticketRollupFor(d: Disruption, all: Disruption[]): TicketRollup 
     ownHours,
     priorHours: sumHours(others.map(runHours)),
     totalHours: sumHours(records.map(runHours)),
+    otherOutlets: (outletsPerTicket(all).get(ticket) ?? []).filter((o) => o !== outlet),
   };
 }
 
 /** Builds every rollup once, for a table that needs one per row. */
 export function ticketRollupIndex(all: Disruption[]): Map<string, TicketRollup> {
-  const groups = groupByTicket(all);
+  const groups = groupByTicketScope(all);
+  const outletsByTicket = outletsPerTicket(all);
   const index = new Map<string, TicketRollup>();
 
   for (const d of all) {
@@ -125,11 +198,13 @@ export function ticketRollupIndex(all: Disruption[]): Map<string, TicketRollup> 
         ownHours,
         priorHours: null,
         totalHours: ownHours,
+        otherOutlets: [],
       });
       continue;
     }
 
-    const records = groups.get(ticket) ?? [d];
+    const outlet = normalizeOutlet(d.outletId);
+    const records = groups.get(ticketScopeKey(d)) ?? [d];
     const others = records.filter((r) => r.disruptionId !== d.disruptionId);
     index.set(d.disruptionId, {
       ticket,
@@ -138,6 +213,7 @@ export function ticketRollupIndex(all: Disruption[]): Map<string, TicketRollup> 
       ownHours,
       priorHours: sumHours(others.map(runHours)),
       totalHours: sumHours(records.map(runHours)),
+      otherOutlets: (outletsByTicket.get(ticket) ?? []).filter((o) => o !== outlet),
     });
   }
 
@@ -173,6 +249,52 @@ export function reportedDurationHours(
 /** Hours as a cell, blank while nothing about the duration is known. */
 export function hoursLabel(hours: number | null): string {
   return hours === null ? '' : `${hours.toFixed(2)} Hrs`;
+}
+
+/** A stored IST timestamp as "15 Dec, 13:16", or '' when it will not parse. */
+function shortIST(value?: string): string {
+  const ms = parseISTTimestamp(value);
+  if (ms === null) return '';
+  return new Date(ms).toLocaleString('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+/**
+ * The arithmetic behind a duration cell, written out run by run.
+ *
+ * The number in the column is a sum, and a sum nobody can take apart is a
+ * number nobody trusts. This is what the cell's tooltip shows: every run on the
+ * fault, whether it is closed or still counting, and the total they make.
+ */
+export function describeRunMath(rollup: TicketRollup): string {
+  const lines: string[] = [];
+
+  rollup.records.forEach((r, i) => {
+    const from = shortIST(r.disruptionStartDateTime) || '(start not readable)';
+    const closed = parseISTTimestamp(r.endTime) !== null;
+    const to = closed ? shortIST(r.endTime) : 'now (still open)';
+    const hours = runHours(r);
+    const n = rollup.records.length > 1 ? `${i + 1}. ` : '';
+    lines.push(`${n}${from} to ${to} = ${hours === null ? '?' : hours.toFixed(2)} h`);
+  });
+
+  if (rollup.records.length > 1) {
+    lines.push(`Total = ${rollup.totalHours === null ? '?' : rollup.totalHours.toFixed(2)} h`);
+  }
+
+  if (rollup.otherOutlets.length > 0) {
+    lines.push(
+      `Ticket ${rollup.ticket} is also logged under outlet ${rollup.otherOutlets.join(', ')}. Those rows are NOT counted here.`
+    );
+  }
+
+  return lines.join('\n');
 }
 
 // ---------------------------------------------------------------------------

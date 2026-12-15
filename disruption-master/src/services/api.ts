@@ -267,6 +267,29 @@ export async function deleteDisruption(disruptionId: string): Promise<void> {
 }
 
 /**
+ * Owner-only. Deletes every disruption record.
+ *
+ * The phrase is sent because the server demands it, and the server demands it
+ * because this is the one call here with no undo. The outlet master, the sheet
+ * sources and the settings are left alone.
+ */
+export async function deleteAllDisruptions(
+  confirm: string
+): Promise<{ message: string; removed: number }> {
+  const res = await fetch(`${API_BASE}/disruptions`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirm }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to clear the log (${res.status})`);
+  }
+  return data as { message: string; removed: number };
+}
+
+/**
  * Owner-only. What the last run of each ID-keyed sheet feed could not place.
  *
  * Empty with a null `lastCheckedAt` is not the same as "nothing is wrong": it

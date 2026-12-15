@@ -16,6 +16,8 @@ import {
   MessageSquare,
   PlusCircle,
   RotateCcw,
+  AlertTriangle,
+  History,
 } from 'lucide-react';
 import {
   BUCKET_OPTIONS,
@@ -36,6 +38,7 @@ import {
   formatToIST,
   getCurrentISTDate,
   hoursBetween,
+  parseISTTimestamp,
   parseStartDateTimeInput,
 } from '../utils/dateUtils';
 import { SubIssuePicker } from './SubIssuePicker';
@@ -247,6 +250,62 @@ export const LiveTrackerForm: React.FC<LiveTrackerFormProps> = ({
       )
       .slice(0, 10);
   }, [outlets, outletIdInput]);
+
+  /**
+   * The last disruption logged for the outlet being typed.
+   *
+   * Entering an outlet is the moment someone can still ask "wasn't this store
+   * down yesterday?", and the answer decides whether they are opening a new
+   * incident or re-raising an old one. Nobody was going to leave the form,
+   * search the Master Log and come back, so the answer is put here instead.
+   *
+   * Ranked on the start timestamp, not on the order records arrive in: the log
+   * is not sorted, and "last" has to mean last by clock.
+   */
+  const lastDisruption = useMemo(() => {
+    const outlet = outletIdInput.trim().toUpperCase();
+    if (!outlet) return null;
+
+    let best: Disruption | null = null;
+    let bestAt = -Infinity;
+    let undatedFallback: Disruption | null = null;
+
+    for (const d of existingDisruptions) {
+      if ((d.outletId || '').trim().toUpperCase() !== outlet) continue;
+      const at = parseISTTimestamp(d.disruptionStartDateTime);
+      if (at === null) {
+        // Keep it, but only as a last resort: a record whose start will not
+        // parse is still a record, and dropping it silently would tell somebody
+        // this store is clean when it is not.
+        if (!undatedFallback) undatedFallback = d;
+        continue;
+      }
+      if (at > bestAt) {
+        bestAt = at;
+        best = d;
+      }
+    }
+
+    const record = best ?? undatedFallback;
+    if (!record) return null;
+
+    const startedMs = parseISTTimestamp(record.disruptionStartDateTime);
+    const daysAgo =
+      startedMs === null ? null : Math.floor((Date.now() - startedMs) / 86400000);
+
+    return {
+      record,
+      /** Blank when the record carries no ticket - the user asked for blank, not 'N/A'. */
+      ticketId: (record.ticketId || '').trim(),
+      startedLabel: record.disruptionStartDateTime || '',
+      daysAgo,
+      /** Still open, so this is not history - it is a duplicate about to happen. */
+      stillOpen: !((record.endTime || '').trim()),
+      total: existingDisruptions.filter(
+        (d) => (d.outletId || '').trim().toUpperCase() === outlet
+      ).length,
+    };
+  }, [existingDisruptions, outletIdInput]);
 
   // Generate Disruption ID dynamically. Outlet + start minute identify the
   // incident, so this never invents a variant ID to dodge a collision -- a
@@ -739,6 +798,84 @@ export const LiveTrackerForm: React.FC<LiveTrackerFormProps> = ({
               <span className="text-[10px] bg-emerald-200 text-emerald-900 font-bold px-2 py-0.5 rounded tracking-wide shrink-0">
                 GOOGLE SHEET SYNCED
               </span>
+            </div>
+          )}
+
+          {/* The outlet's disruption history, at the moment it still changes a
+              decision. Red because it is a warning, not a detail: a store that
+              went down hours ago and is being logged again is usually the same
+              fault, and the ticket shown here is the one to re-use rather than
+              raise a second time. Nothing is shown for an outlet with no
+              history, and the ticket line stays blank when the last record
+              carried no ticket - that blank is the answer, not a gap. */}
+          {lastDisruption && (
+            <div
+              id="last-disruption-callout"
+              className="bg-rose-50 border-2 border-rose-300 rounded-lg p-3 text-xs shadow-xs"
+            >
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold text-rose-900 text-[13px]">
+                      Last disruption for {outletIdInput.trim().toUpperCase()}:{' '}
+                      <span className="font-mono">
+                        {lastDisruption.startedLabel || 'start time not readable'}
+                      </span>
+                      {lastDisruption.daysAgo !== null && (
+                        <span className="font-semibold text-rose-700">
+                          {lastDisruption.daysAgo === 0
+                            ? ' (today)'
+                            : lastDisruption.daysAgo === 1
+                              ? ' (yesterday)'
+                              : ` (${lastDisruption.daysAgo} days ago)`}
+                        </span>
+                      )}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-rose-800 mt-1">
+                      <span>
+                        <strong>Ticket ID:</strong>{' '}
+                        {lastDisruption.ticketId ? (
+                          <span className="font-mono font-bold text-rose-900">
+                            {lastDisruption.ticketId}
+                          </span>
+                        ) : (
+                          <span className="text-rose-500 italic">no ticket was logged</span>
+                        )}
+                      </span>
+                      <span>•</span>
+                      <span>
+                        <strong>Disruption ID:</strong>{' '}
+                        <span className="font-mono">{lastDisruption.record.disruptionId}</span>
+                      </span>
+                      <span>•</span>
+                      <span>
+                        <strong>Status:</strong> {lastDisruption.record.currentStatus || '-'}
+                      </span>
+                      <span>•</span>
+                      <span>
+                        <strong>Logged here:</strong> {lastDisruption.total}{' '}
+                        {lastDisruption.total === 1 ? 'time' : 'times'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded tracking-wide shrink-0 inline-flex items-center gap-1 ${
+                    lastDisruption.stillOpen
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-rose-200 text-rose-900'
+                  }`}
+                  title={
+                    lastDisruption.stillOpen
+                      ? 'That record has no end time yet, so the store is still shown as down. Check whether this is the same fault before creating a second ID.'
+                      : 'That record has an end time, so it is closed history.'
+                  }
+                >
+                  <History className="w-3 h-3" />
+                  {lastDisruption.stillOpen ? 'STILL OPEN' : 'CLOSED'}
+                </span>
+              </div>
             </div>
           )}
 

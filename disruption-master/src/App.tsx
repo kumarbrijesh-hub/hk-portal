@@ -676,6 +676,7 @@ export default function App() {
           <IdMatchView
             disruptions={disruptions}
             isOwner={isOwner}
+            currentUser={currentUser}
             onRefresh={async () => setDisruptions(await fetchDisruptions())}
           />
         )}

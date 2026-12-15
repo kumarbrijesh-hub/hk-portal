@@ -18,7 +18,7 @@
 
 import { Disruption } from '../types';
 import { isoWeekOfIndex, weekIndexOf } from './repeatOffender';
-import { normalizeTicket, runHours } from './ticketInstances';
+import { runHours, ticketScopeKey } from './ticketInstances';
 
 /** What the lines are grouped by. */
 export type TrendDimension = 'city' | 'vendor';
@@ -233,7 +233,9 @@ export function buildCityTrendReport(
       let hours = 0;
 
       for (const d of records) {
-        const ticket = normalizeTicket(d.ticketId);
+        // Outlet+ticket, not the ticket alone: one ticket number typed against
+        // two stores is two instances, not one.
+        const ticket = ticketScopeKey(d);
         if (ticket) {
           tickets.add(ticket);
           periodTickets.add(ticket);
