@@ -465,13 +465,14 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
         <div className="px-6 py-3 bg-blue-50 border-b border-blue-200 flex items-start gap-2">
           <Info className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />
           <p className="text-xs text-slate-700 leading-relaxed">
-            A Disruption ID is built as{' '}
-            <strong className="font-semibold font-mono">OUTLETID-YYMMDDHHMM</strong> — the outlet, then the
-            minute the disruption started. Both sheets look a record up by that ID, so if the start minute
-            entered here differs from the one in the sheet, the IDs differ and{' '}
-            <strong className="font-semibold">that row&rsquo;s end time and ticket are dropped without a word</strong>.
-            Fixing a row below moves the record&rsquo;s start to the minute the sheet has and regenerates its ID,
-            so both sides compute the same string from then on — and the corrected start shows on the Active
+            A dumped row is matched on two things:{' '}
+            <strong className="font-semibold">the Outlet ID and the minute the disruption started</strong> —
+            the same pair you enter in the Live Tracker, and the same pair a Disruption ID{' '}
+            <strong className="font-semibold font-mono">OUTLETID-YYMMDDHHMM</strong> is built from. So if the
+            start minute entered here differs from the one in your dump, the row finds nothing and{' '}
+            <strong className="font-semibold">its end time is dropped without a word</strong>. Fixing a row
+            below moves the record&rsquo;s start to the minute the dump has and regenerates its ID, so both
+            sides compute the same string from then on — and the corrected start shows on the Active
             Disruption board straight away, because it is the same record.
           </p>
         </div>
@@ -610,9 +611,9 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
               <thead className="bg-slate-100 border-b border-slate-200">
                 <tr className="text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   <th className="px-4 py-3 w-8" />
-                  <th className="px-4 py-3">Sheet Disruption ID</th>
+                  <th className="px-4 py-3">Disruption ID (from the row)</th>
                   <th className="px-4 py-3">Outlet</th>
-                  <th className="px-4 py-3">Start the sheet expects</th>
+                  <th className="px-4 py-3">Start in the dump</th>
                   <th className="px-4 py-3">Ticket</th>
                   <th className="px-4 py-3">Feed</th>
                   <th className="px-4 py-3">Fix</th>
@@ -944,11 +945,11 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
             <table className="w-full text-sm">
               <thead className="bg-slate-100 border-b border-slate-200">
                 <tr className="text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  <th className="px-4 py-3">Sheet Disruption ID</th>
+                  <th className="px-4 py-3">Disruption ID (from the row)</th>
                   <th className="px-4 py-3">Matched record here</th>
                   <th className="px-4 py-3">Outlet</th>
                   <th className="px-4 py-3">Ticket</th>
-                  <th className="px-4 py-3">End time in sheet</th>
+                  <th className="px-4 py-3">End time in the dump</th>
                   <th className="px-4 py-3">Feed</th>
                   <th className="px-4 py-3">Result</th>
                 </tr>

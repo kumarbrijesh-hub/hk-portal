@@ -398,7 +398,9 @@ export const SHEET_SOURCE_LABELS: Record<SheetSourceKey, string> = {
 
 export const SHEET_SOURCE_DESCRIPTIONS: Record<SheetSourceKey, string> = {
   outletMaster: 'Store name, city, mode, vendor, AMC and POC details against each outlet ID.',
-  disruptionTimings: 'Disruption end time against each Disruption ID. Duration is calculated from the start.',
+  disruptionTimings:
+    'Outlet ID, disruption start and disruption end, one row per disruption. Rows are matched on the outlet ' +
+    'and the start minute, and the duration is calculated from the start.',
   tickets: 'Ticket ID, status and closure time. A closed ticket is frozen and later syncs leave it alone.',
 };
 

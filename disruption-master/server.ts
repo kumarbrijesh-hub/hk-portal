@@ -29,7 +29,15 @@ import {
   IdMatchFeedTally,
   BULK_DELETE_PHRASE,
 } from './src/types';
-import { formatDateTimeIST, formatToIST, getCurrentISTDate, hoursBetween } from './src/utils/dateUtils';
+import {
+  formatDateTimeIST,
+  formatToIST,
+  getCurrentISTDate,
+  hoursBetween,
+  parseStartDateTimeInput,
+} from './src/utils/dateUtils';
+import { generateDisruptionId } from './src/utils/idGenerator';
+import { minuteStampFor } from './src/utils/idAlignment';
 import { deriveIssues, readIssues, readSubIssues } from './src/utils/issueTaxonomy';
 import { formatHoursMinutes } from './src/utils/auditHold';
 import { cumulativeLiveUpdate } from './src/utils/liveUpdateLog';
@@ -1045,6 +1053,51 @@ function findDisruptionById(rawId: string): Disruption | undefined {
 }
 
 /**
+ * The record for an outlet that started on a given minute.
+ *
+ * This is the same question `findDisruptionById` answers - an ID is
+ * OUTLETID-YYMMDDHHMM, derived from an outlet and a start minute - asked of the
+ * two inputs instead of the derived string. Asking it this way is what lets a
+ * dump carry no ID column at all, and it also survives a record whose stored ID
+ * text drifted away from its own start for any reason.
+ *
+ * Seconds are deliberately not compared: the ID a disruption is filed under is
+ * only accurate to the minute, so two records in the same minute are the same
+ * incident whatever their seconds say.
+ */
+function findDisruptionByStart(
+  outletId: string,
+  date: string,
+  time: string
+): Disruption | undefined {
+  const outlet = String(outletId ?? '').trim().toUpperCase();
+  const wanted = minuteStampFor(date, time);
+  if (!outlet || wanted === null) return undefined;
+  return db.disruptions.find(
+    (d) =>
+      (d.outletId || '').trim().toUpperCase() === outlet &&
+      minuteStampFor(d.disruptionStartDate, d.disruptionStartTime) === wanted
+  );
+}
+
+/**
+ * A date/time cell from a sheet, rewritten in the shape this app stores.
+ *
+ * Anything the start parser understands - DD/MM/YYYY, YYYY-MM-DD, with or
+ * without seconds - comes back as "DD/MM/YYYY HH:MM:SS". A cell it cannot read
+ * is passed through untouched rather than blanked: an end time in some shape
+ * nobody anticipated is still better evidence than nothing, and the readers all
+ * go through parseISTTimestamp, which has its own fallbacks.
+ */
+function normaliseSheetMoment(raw: string): string {
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  const parsed = parseStartDateTimeInput(text);
+  if (!parsed) return text;
+  return formatDateTimeIST(parsed.date, parsed.time);
+}
+
+/**
  * Sheet rows whose Disruption ID matched nothing here.
  *
  * Both ID-keyed feeds skip an unmatched row and carry on, which is the right
@@ -1442,25 +1495,80 @@ function applyOutletRows({ headers, rows }: { headers: string[]; rows: string[][
   db.outlets = newOutlets;
   return newOutlets.length;
 }
-/** Shared by the sheet pull and the pasted-CSV upload. Returns rows applied. */
+/**
+ * Shared by the sheet pull and the pasted-CSV upload. Returns rows applied.
+ *
+ * The dump this reads is three columns: the outlet, the minute the disruption
+ * started, and the minute it ended. A row is matched to a record on the outlet
+ * and the start minute - the same pair the Live Tracker collects when the
+ * disruption is logged, and the same pair a Disruption ID is built from, so
+ * this is the ID test applied to its own inputs rather than to the derived
+ * string. Rows that find their record are listed as matched; rows that do not
+ * are listed under Not matched against the outlet they name, which is where a
+ * wrong start minute gets noticed and corrected in the tracker.
+ *
+ * A dump that still carries a Disruption ID column is read the old way, by ID,
+ * so nothing that worked before this stopped working.
+ */
 function applyDisruptionTimingRows({ headers, rows }: { headers: string[]; rows: string[][] }): number {
   const findIndex = makeHeaderIndexer(headers);
-  const idxId = findIndex('disruption id', ['disruption id', 'disruption_id', 'disruptionid', 'id']);
-  const idxEnd = findIndex('end time', [
+  const idxOutlet = findIndex('outlet id', [
+    'outlet id',
+    'outlet_id',
+    'outletid',
+    'store id',
+    'store_id',
+    'storeid',
+    'outlet',
+  ]);
+  // Narrow spellings first: the indexer falls back to substring matching, and a
+  // bare 'start' has to be the last thing tried or it would claim any header
+  // that merely contains the word.
+  const idxStart = findIndex('disruption start date & time', [
+    'disruption start date & time',
+    'disruption start date and time',
+    'disruption start date time',
+    'disruption start datetime',
+    'start date & time',
+    'start date and time',
+    'start date time',
+    'startdatetime',
+    'disruption start time',
+    'disruption start',
+    'start time',
+    'start',
+  ]);
+  const idxEnd = findIndex('disruption end date & time', [
+    'disruption end date & time',
+    'disruption end date and time',
+    'disruption end date time',
+    'disruption end datetime',
+    'end date & time',
+    'end date and time',
+    'end date time',
+    'enddatetime',
+    'disruption end time',
     'end time',
     'end_time',
     'endtime',
-    'disruption end time',
     'resolution time',
     'closure time',
     'resolved at',
   ]);
+  const idxId = findIndex('disruption id', ['disruption id', 'disruption_id', 'disruptionid']);
 
-  if (idxId === -1) {
-    throw new Error('Disruption ID column not found in the Disruption Timings sheet headers.');
+  const byStart = idxOutlet !== -1 && idxStart !== -1;
+  if (!byStart && idxId === -1) {
+    throw new Error(
+      'Disruption Timings needs an Outlet ID column and a Disruption Start Date & Time column ' +
+        '(a sheet that still carries a Disruption ID column is read by ID instead). ' +
+        'None of them were found in the header row.'
+    );
   }
   if (idxEnd === -1) {
-    throw new Error('End Time column not found in the Disruption Timings sheet headers.');
+    throw new Error(
+      'Disruption End Date & Time column not found in the Disruption Timings header row.'
+    );
   }
 
   const { formattedIST } = getCurrentISTDate();
@@ -1468,23 +1576,34 @@ function applyDisruptionTimingRows({ headers, rows }: { headers: string[]; rows:
 
   let applied = 0;
   for (const row of rows) {
-    const rawId = row[idxId] || '';
-    const record = findDisruptionById(rawId);
+    const outlet = (idxOutlet === -1 ? '' : row[idxOutlet] || '').trim().toUpperCase();
+    const startCell = (idxStart === -1 ? '' : row[idxStart] || '').trim();
+    const idCell = (idxId === -1 ? '' : row[idxId] || '').trim();
+    const start = startCell ? parseStartDateTimeInput(startCell) : null;
+
+    // What this row stands for, spelled the way the app spells it. Derived from
+    // the outlet and the start minute when both are readable, because that is
+    // exactly what the generator would have produced; the ID cell is only the
+    // fallback. An outlet with an unreadable start still gets listed under its
+    // own name rather than vanishing - a start nobody can parse is a row to
+    // look at, not a row to drop.
+    const derivedId = outlet && start ? generateDisruptionId(outlet, start.date, start.time) : '';
+    const rawId = derivedId || idCell || outlet;
+    if (!rawId) continue; // Blank row.
+
+    const record =
+      outlet && start ? findDisruptionByStart(outlet, start.date, start.time) : findDisruptionById(rawId);
+
+    const endTime = normaliseSheetMoment(row[idxEnd] || '');
+
     if (!record) {
-      noteUnmatchedSheetId('disruptionTimings', rawId, { endTime: row[idxEnd] || '' }, formattedIST);
+      noteUnmatchedSheetId('disruptionTimings', rawId, { endTime }, formattedIST);
       matchedTally.disruptionTimings.unmatched += 1;
       continue;
     }
-    const changed = applyEndTime(record, row[idxEnd] || '');
+    const changed = applyEndTime(record, endTime);
     if (changed) applied++;
-    noteMatchedSheetId(
-      'disruptionTimings',
-      rawId,
-      record,
-      { endTime: row[idxEnd] || '' },
-      changed,
-      formattedIST
-    );
+    noteMatchedSheetId('disruptionTimings', rawId, record, { endTime }, changed, formattedIST);
   }
 
   finishUnmatchedScan('disruptionTimings', formattedIST);

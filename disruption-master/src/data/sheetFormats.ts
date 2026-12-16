@@ -213,28 +213,40 @@ export const SHEET_FORMATS: SheetFormatSpec[] = [
     title: 'Disruption Timings',
     defaultTab: 'Disruption_Timings',
     purpose:
-      'When each disruption actually ended. The app works the duration out from the start time it already holds.',
+      'When each disruption started and ended. The app works the duration out from the start it already holds.',
     matching:
-      'Rows are matched to an existing disruption by Disruption ID. A row whose ID the app does not recognise is skipped silently.',
+      'A row is matched to a disruption on Outlet ID plus the start minute - the same pair the Live Tracker ' +
+      'collects when the disruption is logged. Rows that find no record are listed under Not matched against ' +
+      'the outlet they name, so a wrong start minute can be corrected in the tracker and matched on the next read.',
     columns: [
       {
-        name: 'Disruption ID',
+        name: 'Outlet ID',
         required: true,
-        description: 'The ID the app generated when the disruption was logged, e.g. OutletID-YYMMDDHHMM.',
-        alsoAccepts: ['disruption_id', 'id'],
-        example: '30322-2610251430',
+        description: 'Store code the disruption was logged against. Case in the sheet does not matter.',
+        alsoAccepts: ['outlet_id', 'outletid', 'store id'],
+        example: '30322',
       },
       {
-        name: 'End Time',
+        name: 'Disruption Start Date & Time',
+        required: true,
+        description:
+          'When the store went down, to the minute. This is what the row is matched on, so it has to be the ' +
+          'same minute the tracker holds. Seconds are ignored.',
+        alsoAccepts: ['start date & time', 'disruption start', 'start time'],
+        example: '25/10/2026 14:30:00',
+      },
+      {
+        name: 'Disruption End Date & Time',
         required: true,
         description: 'When the store came back up. See the accepted time formats below.',
-        alsoAccepts: ['end_time', 'disruption end time', 'resolution time', 'closure time', 'resolved at'],
+        alsoAccepts: ['end date & time', 'end time', 'disruption end time', 'resolution time', 'closure time'],
         example: '25/10/2026 17:45:00',
       },
     ],
     notes: [
-      'Leave End Time blank for a disruption that is still open; a blank cell changes nothing.',
-      'Duration is never taken from the sheet. It is always computed as End Time minus the start time the app recorded.',
+      'Leave the end cell blank for a disruption that is still open; a blank cell changes nothing.',
+      'Duration is never taken from the sheet. It is always computed as the end minus the start the app recorded.',
+      'A Disruption ID column is still read if your dump carries one, and those rows are matched by ID as before.',
     ],
   },
   {
