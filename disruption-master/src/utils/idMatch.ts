@@ -10,6 +10,7 @@
 
 import { Disruption, IdMatchFeedKey, SHEET_SOURCE_LABELS, UnmatchedSheetId } from '../types';
 import { minuteStampFor, parseDisruptionId } from './idAlignment';
+import { generateDisruptionId } from './idGenerator';
 
 export interface IdMatchCandidate {
   disruption: Disruption;
@@ -26,6 +27,8 @@ export interface IdMatchRow {
   feedLabel: string;
   /** As the sheet spells it. */
   sheetDisruptionId: string;
+  /** The ID this row's outlet and start generate; what a record is re-pointed to. */
+  targetId: string;
   /** Read out of the ID itself. */
   outletId: string;
   sheetDate: string;
@@ -65,7 +68,16 @@ export function buildIdMatchRows(
   }
 
   const rows = unmatched.map((entry): IdMatchRow => {
-    const parsed = parseDisruptionId(entry.sheetDisruptionId);
+    // The dump's own outlet and start columns win over what its ID implies.
+    const fromId = parseDisruptionId(entry.sheetDisruptionId);
+    const outletId = entry.outletId || fromId.outletId;
+    const date = entry.startDate || fromId.date;
+    const time = entry.startDate ? entry.startTime || '' : fromId.time;
+    const parsed = { outletId, date, time, minuteStamp: minuteStampFor(date, time) };
+    const targetId =
+      entry.startDate && outletId
+        ? generateDisruptionId(outletId, date, time)
+        : entry.sheetDisruptionId;
     const pool = byOutlet.get(parsed.outletId) ?? [];
 
     const candidates: IdMatchCandidate[] = pool
@@ -98,6 +110,7 @@ export function buildIdMatchRows(
       feed: entry.feed,
       feedLabel: SHEET_SOURCE_LABELS[entry.feed],
       sheetDisruptionId: entry.sheetDisruptionId,
+      targetId,
       outletId: parsed.outletId,
       sheetDate: parsed.date,
       sheetTime: parsed.time,

@@ -38,6 +38,7 @@ import {
 } from './src/utils/dateUtils';
 import { generateDisruptionId } from './src/utils/idGenerator';
 import { minuteStampFor } from './src/utils/idAlignment';
+import { makeHeaderIndexer, timingColumns } from './src/utils/sheetColumns';
 import { deriveIssues, readIssues, readSubIssues } from './src/utils/issueTaxonomy';
 import { formatHoursMinutes } from './src/utils/auditHold';
 import { cumulativeLiveUpdate } from './src/utils/liveUpdateLog';
@@ -925,35 +926,6 @@ async function fetchSheetCsv(url: string, tabName: string): Promise<{ csvText: s
   return { csvText: '', error: lastFetchError };
 }
 
-/**
- * Builds a column locator over a header row. Matching is lenient — exact first,
- * then aliases, then a loose contains — because these sheets are hand-maintained
- * and header wording drifts.
- */
-function makeHeaderIndexer(headerCells: string[]): (configured: string, aliases: string[]) => number {
-  const cleanHeaders = headerCells.map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
-
-  return (configured: string, aliases: string[]): number => {
-    const targetClean = (configured || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (targetClean) {
-      const exactIdx = cleanHeaders.indexOf(targetClean);
-      if (exactIdx !== -1) return exactIdx;
-    }
-    for (const alias of aliases) {
-      const aliasClean = alias.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const idx = cleanHeaders.indexOf(aliasClean);
-      if (idx !== -1) return idx;
-    }
-    for (const alias of aliases) {
-      const aliasClean = alias.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (aliasClean.length < 3) continue;
-      const idx = cleanHeaders.findIndex((h) => h.includes(aliasClean) || aliasClean.includes(h));
-      if (idx !== -1) return idx;
-    }
-    return -1;
-  };
-}
-
 /** Splits CSV text into a header row and data rows, or throws if unusable. */
 function parseCsvTable(csvText: string): { headers: string[]; rows: string[][] } {
   const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
@@ -1112,6 +1084,13 @@ function normaliseSheetMoment(raw: string): string {
  * regenerated in full every time a feed runs. A restart empties it and the next
  * feed run fills it again; the page says plainly when that has not happened yet.
  */
+type SheetRowDetail = Partial<
+  Pick<
+    UnmatchedSheetId,
+    'ticketId' | 'ticketStatus' | 'endTime' | 'outletId' | 'startDate' | 'startTime'
+  >
+>;
+
 const unmatchedSheetIds = new Map<string, UnmatchedSheetId>();
 const unmatchedCheckedFeeds = new Set<IdMatchFeedKey>();
 let unmatchedLastCheckedAt: string | null = null;
@@ -1158,7 +1137,7 @@ function noteMatchedSheetId(
   feed: IdMatchFeedKey,
   rawId: string,
   record: Disruption,
-  extra: { ticketId?: string; ticketStatus?: string; endTime?: string },
+  extra: SheetRowDetail,
   applied: boolean,
   whenIST: string
 ): void {
@@ -1185,6 +1164,8 @@ function noteMatchedSheetId(
     ticketId: (extra.ticketId || existing?.ticketId || record.ticketId || '').trim(),
     ticketStatus: (extra.ticketStatus || existing?.ticketStatus || '').trim(),
     endTime: (extra.endTime || existing?.endTime || '').trim(),
+    startDate: extra.startDate || existing?.startDate || '',
+    startTime: extra.startTime || existing?.startTime || '',
     // A single matched ID can appear on several rows of one feed; if any of
     // them changed something, the ID changed something.
     applied: applied || Boolean(existing?.applied),
@@ -1195,7 +1176,7 @@ function noteMatchedSheetId(
 function noteUnmatchedSheetId(
   feed: IdMatchFeedKey,
   rawId: string,
-  extra: { ticketId?: string; ticketStatus?: string; endTime?: string },
+  extra: SheetRowDetail,
   whenIST: string
 ): void {
   const sheetDisruptionId = String(rawId ?? '').trim();
@@ -1211,6 +1192,9 @@ function noteUnmatchedSheetId(
     ticketId: (extra.ticketId || existing?.ticketId || '').trim(),
     ticketStatus: (extra.ticketStatus || existing?.ticketStatus || '').trim(),
     endTime: (extra.endTime || existing?.endTime || '').trim(),
+    outletId: extra.outletId || existing?.outletId || '',
+    startDate: extra.startDate || existing?.startDate || '',
+    startTime: extra.startTime || existing?.startTime || '',
     seenAt: whenIST,
   });
 }
@@ -1222,6 +1206,43 @@ function clearUnmatchedForId(rawId: string): void {
   for (const [key, entry] of unmatchedSheetIds) {
     if (entry.sheetDisruptionId.trim().toUpperCase() === wanted) unmatchedSheetIds.delete(key);
   }
+}
+
+/**
+ * Retries the unmatched timing rows against the records as they are now, and
+ * returns how many records that changed.
+ *
+ * An uploaded dump cannot be re-read the way a sheet URL can, so without this a
+ * start time corrected in the Live Tracker would leave its row under Not matched
+ * until the same file was uploaded again.
+ */
+function reconcileUnmatchedTimings(): number {
+  let applied = 0;
+  for (const [key, entry] of Array.from(unmatchedSheetIds)) {
+    if (entry.feed !== 'disruptionTimings') continue;
+    const record =
+      (entry.outletId && entry.startDate
+        ? findDisruptionByStart(entry.outletId, entry.startDate, entry.startTime || '')
+        : undefined) ?? findDisruptionById(entry.sheetDisruptionId);
+    if (!record) continue;
+
+    const changed = applyEndTime(record, entry.endTime);
+    if (changed) applied++;
+    unmatchedSheetIds.delete(key);
+    matchedTally.disruptionTimings.unmatched = Math.max(
+      0,
+      matchedTally.disruptionTimings.unmatched - 1
+    );
+    noteMatchedSheetId(
+      'disruptionTimings',
+      entry.sheetDisruptionId,
+      record,
+      entry,
+      changed,
+      entry.seenAt
+    );
+  }
+  return applied;
 }
 
 /**
@@ -1511,51 +1532,7 @@ function applyOutletRows({ headers, rows }: { headers: string[]; rows: string[][
  * so nothing that worked before this stopped working.
  */
 function applyDisruptionTimingRows({ headers, rows }: { headers: string[]; rows: string[][] }): number {
-  const findIndex = makeHeaderIndexer(headers);
-  const idxOutlet = findIndex('outlet id', [
-    'outlet id',
-    'outlet_id',
-    'outletid',
-    'store id',
-    'store_id',
-    'storeid',
-    'outlet',
-  ]);
-  // Narrow spellings first: the indexer falls back to substring matching, and a
-  // bare 'start' has to be the last thing tried or it would claim any header
-  // that merely contains the word.
-  const idxStart = findIndex('disruption start date & time', [
-    'disruption start date & time',
-    'disruption start date and time',
-    'disruption start date time',
-    'disruption start datetime',
-    'start date & time',
-    'start date and time',
-    'start date time',
-    'startdatetime',
-    'disruption start time',
-    'disruption start',
-    'start time',
-    'start',
-  ]);
-  const idxEnd = findIndex('disruption end date & time', [
-    'disruption end date & time',
-    'disruption end date and time',
-    'disruption end date time',
-    'disruption end datetime',
-    'end date & time',
-    'end date and time',
-    'end date time',
-    'enddatetime',
-    'disruption end time',
-    'end time',
-    'end_time',
-    'endtime',
-    'resolution time',
-    'closure time',
-    'resolved at',
-  ]);
-  const idxId = findIndex('disruption id', ['disruption id', 'disruption_id', 'disruptionid']);
+  const { idxOutlet, idxStart, idxEnd, idxId } = timingColumns(headers);
 
   const byStart = idxOutlet !== -1 && idxStart !== -1;
   if (!byStart && idxId === -1) {
@@ -1581,29 +1558,33 @@ function applyDisruptionTimingRows({ headers, rows }: { headers: string[]; rows:
     const idCell = (idxId === -1 ? '' : row[idxId] || '').trim();
     const start = startCell ? parseStartDateTimeInput(startCell) : null;
 
-    // What this row stands for, spelled the way the app spells it. Derived from
-    // the outlet and the start minute when both are readable, because that is
-    // exactly what the generator would have produced; the ID cell is only the
-    // fallback. An outlet with an unreadable start still gets listed under its
-    // own name rather than vanishing - a start nobody can parse is a row to
-    // look at, not a row to drop.
+    // The row is listed under the dump's own Disruption ID. Without one, under
+    // the ID its outlet and start minute would generate, and failing that under
+    // the outlet name, so an unreadable row is still listed rather than lost.
     const derivedId = outlet && start ? generateDisruptionId(outlet, start.date, start.time) : '';
-    const rawId = derivedId || idCell || outlet;
+    const rawId = idCell || derivedId || outlet;
     if (!rawId) continue; // Blank row.
 
+    // Outlet + start minute first, then the Disruption ID itself.
     const record =
-      outlet && start ? findDisruptionByStart(outlet, start.date, start.time) : findDisruptionById(rawId);
+      (outlet && start ? findDisruptionByStart(outlet, start.date, start.time) : undefined) ??
+      (idCell ? findDisruptionById(idCell) : undefined);
 
-    const endTime = normaliseSheetMoment(row[idxEnd] || '');
+    const detail = {
+      endTime: normaliseSheetMoment(row[idxEnd] || ''),
+      outletId: outlet,
+      startDate: start?.date ?? '',
+      startTime: start?.time ?? '',
+    };
 
     if (!record) {
-      noteUnmatchedSheetId('disruptionTimings', rawId, { endTime }, formattedIST);
+      noteUnmatchedSheetId('disruptionTimings', rawId, detail, formattedIST);
       matchedTally.disruptionTimings.unmatched += 1;
       continue;
     }
-    const changed = applyEndTime(record, endTime);
+    const changed = applyEndTime(record, detail.endTime);
     if (changed) applied++;
-    noteMatchedSheetId('disruptionTimings', rawId, record, { endTime }, changed, formattedIST);
+    noteMatchedSheetId('disruptionTimings', rawId, record, detail, changed, formattedIST);
   }
 
   finishUnmatchedScan('disruptionTimings', formattedIST);
@@ -2870,6 +2851,7 @@ async function startServer() {
    * are the ones whose IDs the next call is allowed to rewrite.
    */
   app.get('/api/id-match', ownerOnly, (_req, res) => {
+    if (reconcileUnmatchedTimings() > 0) saveDb();
     res.json({
       rows: Array.from(unmatchedSheetIds.values()),
       matched: Array.from(matchedSheetIds.values()),

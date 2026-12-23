@@ -215,32 +215,39 @@ export const SHEET_FORMATS: SheetFormatSpec[] = [
     purpose:
       'When each disruption started and ended. The app works the duration out from the start it already holds.',
     matching:
-      'A row is matched to a disruption on Outlet ID plus the start minute - the same pair the Live Tracker ' +
-      'collects when the disruption is logged. Rows that find no record are listed under Not matched against ' +
-      'the outlet they name, so a wrong start minute can be corrected in the tracker and matched on the next read.',
+      'A row is matched on Outlet ID plus the start minute. If no record has that pair, the Disruption ID ' +
+      'is tried. Rows that find no record are marked Not match; click one to see that outlet in the Live ' +
+      'Tracker and correct the start time.',
     columns: [
       {
-        name: 'Outlet ID',
+        name: 'Disruption ID',
+        required: false,
+        description: 'Shown beside the matching ID in this app. Also used when the start minute finds nothing.',
+        alsoAccepts: ['disruption_id'],
+        example: '30322-2610251430',
+      },
+      {
+        name: 'outlet_id',
         required: true,
         description: 'Store code the disruption was logged against. Case in the sheet does not matter.',
-        alsoAccepts: ['outlet_id', 'outletid', 'store id'],
+        alsoAccepts: ['Outlet ID', 'outletid', 'store id'],
         example: '30322',
       },
       {
-        name: 'Disruption Start Date & Time',
+        name: 'disruption_start_ist',
         required: true,
         description:
           'When the store went down, to the minute. This is what the row is matched on, so it has to be the ' +
           'same minute the tracker holds. Seconds are ignored.',
-        alsoAccepts: ['start date & time', 'disruption start', 'start time'],
-        example: '25/10/2026 14:30:00',
+        alsoAccepts: ['Disruption Start Date & Time', 'start date & time', 'start time'],
+        example: '2026-10-25 14:30:00',
       },
       {
-        name: 'Disruption End Date & Time',
+        name: 'disruption_end_ist',
         required: true,
         description: 'When the store came back up. See the accepted time formats below.',
-        alsoAccepts: ['end date & time', 'end time', 'disruption end time', 'resolution time', 'closure time'],
-        example: '25/10/2026 17:45:00',
+        alsoAccepts: ['Disruption End Date & Time', 'end date & time', 'end time', 'closure time'],
+        example: '2026-10-25 17:45:00',
       },
     ],
     notes: [

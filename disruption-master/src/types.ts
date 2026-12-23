@@ -399,7 +399,7 @@ export const SHEET_SOURCE_LABELS: Record<SheetSourceKey, string> = {
 export const SHEET_SOURCE_DESCRIPTIONS: Record<SheetSourceKey, string> = {
   outletMaster: 'Store name, city, mode, vendor, AMC and POC details against each outlet ID.',
   disruptionTimings:
-    'Outlet ID, disruption start and disruption end, one row per disruption. Rows are matched on the outlet ' +
+    'Disruption ID, outlet_id, disruption_start_ist and disruption_end_ist, one row per disruption. Rows are matched on the outlet ' +
     'and the start minute, and the duration is calculated from the start.',
   tickets: 'Ticket ID, status and closure time. A closed ticket is frozen and later syncs leave it alone.',
 };
@@ -499,6 +499,10 @@ export interface UnmatchedSheetId {
   ticketId: string;
   ticketStatus: string;
   endTime: string;
+  /** Outlet and start as the dump row gave them, when it gave them. */
+  outletId?: string;
+  startDate?: string;
+  startTime?: string;
   /** IST stamp of the sync or upload that last saw this row. */
   seenAt: string;
 }
@@ -524,6 +528,9 @@ export interface MatchedSheetId {
   ticketId: string;
   ticketStatus: string;
   endTime: string;
+  /** Start as the dump row gave it, when it gave one. */
+  startDate?: string;
+  startTime?: string;
   /**
    * Whether the row actually changed anything here. A matched row that changed
    * nothing is the normal steady state, not a problem - but it is a different

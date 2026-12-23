@@ -43,6 +43,8 @@ interface IdMatchViewProps {
   currentUser: string;
   /** Reloads the disruption list after an ID has been changed. */
   onRefresh: () => Promise<void> | void;
+  /** Opens the Live Tracker showing only this outlet's records. */
+  onOpenOutlet: (outletId: string) => void;
 }
 
 /**
@@ -70,7 +72,7 @@ interface IdMatchViewProps {
 /** A candidate this close is almost certainly the same incident typed twice. */
 const CONFIDENT_GAP_MINUTES = 120;
 
-type Tab = 'unmatched' | 'matched';
+type Tab = 'all' | 'unmatched' | 'matched';
 
 /** "2026-11-16" + "14:05:00" -> "16 Nov, 14:05", for reading at a glance. */
 function prettyStart(date: string, time: string): string {
@@ -90,6 +92,7 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
   isOwner,
   currentUser,
   onRefresh,
+  onOpenOutlet,
 }) => {
   const [report, setReport] = useState<IdMatchReport | null>(null);
   const [loading, setLoading] = useState(true);
@@ -99,7 +102,7 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [tab, setTab] = useState<Tab>('unmatched');
+  const [tab, setTab] = useState<Tab>('all');
   const [purgeOpen, setPurgeOpen] = useState(false);
   const [purgeText, setPurgeText] = useState('');
   const [purging, setPurging] = useState(false);
@@ -188,7 +191,11 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
     setError(null);
     setNotice(null);
     try {
-      const result = await alignDisruptionId(record.disruptionId, row.sheetDisruptionId, mode);
+      const result = await alignDisruptionId(
+        record.disruptionId,
+        mode === 'idOnly' ? row.sheetDisruptionId : row.targetId,
+        mode
+      );
       setNotice(result.message);
       setExpanded(null);
       await onRefresh();
@@ -552,6 +559,24 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
         <div className="px-6 py-3 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center gap-3 justify-between">
           <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 self-start">
             <button
+              id="id-match-tab-all"
+              type="button"
+              onClick={() => setTab('all')}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-md text-xs font-bold transition cursor-pointer ${
+                tab === 'all' ? 'bg-slate-800 text-white' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              All rows
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+                  tab === 'all' ? 'bg-white/20' : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {totalSeen}
+              </span>
+            </button>
+            <button
               id="id-match-tab-unmatched"
               type="button"
               onClick={() => setTab('unmatched')}
@@ -601,6 +626,130 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
             />
           </div>
         </div>
+
+        {/* ---------------------------------------------------------------- */}
+        {/* All rows: dump ID beside app ID, with the verdict                 */}
+        {/* ---------------------------------------------------------------- */}
+        {tab === 'all' && (
+          <div className="overflow-x-auto">
+            <table id="id-match-all-table" className="w-full text-sm">
+              <thead className="bg-slate-100 border-b border-slate-200">
+                <tr className="text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <th className="px-4 py-3">Disruption ID (dump)</th>
+                  <th className="px-4 py-3">Disruption ID (in app)</th>
+                  <th className="px-4 py-3">Outlet</th>
+                  <th className="px-4 py-3">Start in the dump</th>
+                  <th className="px-4 py-3">End time in the dump</th>
+                  <th className="px-4 py-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(loading || (rows.length === 0 && matchedRows.length === 0)) && (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-500">
+                      {loading
+                        ? 'Reading the report…'
+                        : q
+                          ? 'No row matches that search.'
+                          : 'Nothing read yet. Upload the dump, or press Re-check now.'}
+                    </td>
+                  </tr>
+                )}
+
+                {/* Not matched first: those are the rows that need attention. */}
+                {!loading &&
+                  rows.map((row) => {
+                    const closest = row.candidates[0];
+                    return (
+                      <tr
+                        key={row.key}
+                        id={`id-match-all-${row.sheetDisruptionId}`}
+                        onClick={() => row.outletId && onOpenOutlet(row.outletId)}
+                        className={`bg-rose-50/50 hover:bg-rose-100/70 ${row.outletId ? 'cursor-pointer' : ''}`}
+                        title={
+                          row.outletId
+                            ? `Show every record for outlet ${row.outletId} in the Live Tracker`
+                            : 'This row names no outlet'
+                        }
+                      >
+                        <td className="px-4 py-3 font-mono font-bold text-slate-800 whitespace-nowrap">
+                          {row.sheetDisruptionId}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span className="text-slate-400">—</span>
+                          <span className="block text-[11px] text-slate-500">
+                            {closest
+                              ? `closest: ${closest.disruption.disruptionId} · ${describeMinuteGap(closest.minuteGap)}`
+                              : 'nothing logged for this outlet'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 font-mono font-semibold text-slate-800 whitespace-nowrap">
+                          {row.outletId || '—'}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs text-slate-700 whitespace-nowrap">
+                          {row.sheetDate ? prettyStart(row.sheetDate, row.sheetTime) : '—'}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs text-slate-600 whitespace-nowrap">
+                          {row.endTime || '—'}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold uppercase tracking-wider">
+                            Not match
+                          </span>
+                          {row.outletId && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenOutlet(row.outletId);
+                              }}
+                              className="ml-2 inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 hover:underline cursor-pointer"
+                            >
+                              Check in Live Tracker
+                              <ArrowRight className="w-3 h-3" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+
+                {!loading &&
+                  matchedRows.map((row) => (
+                    <tr key={`${row.feed}|${row.sheetDisruptionId}`} className="hover:bg-slate-50">
+                      <td className="px-4 py-3 font-mono font-bold text-slate-800 whitespace-nowrap">
+                        {row.sheetDisruptionId}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-slate-700 whitespace-nowrap">
+                        {row.disruptionId}
+                      </td>
+                      <td className="px-4 py-3 font-mono font-semibold text-slate-800 whitespace-nowrap">
+                        {row.outletId || '—'}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-slate-700 whitespace-nowrap">
+                        {row.startDate ? prettyStart(row.startDate, row.startTime || '') : '—'}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-slate-600 whitespace-nowrap">
+                        {row.endTime || '—'}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold uppercase tracking-wider">
+                          Match
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+
+            {report?.matchedListCappedAt != null && (
+              <div className="px-6 py-3 bg-amber-50 border-t border-amber-200 text-xs text-slate-700">
+                Matched rows are listed up to {report.matchedListCappedAt} of {matchedCount}. Every row that
+                did not match is listed.
+              </div>
+            )}
+          </div>
+        )}
 
         {/* ---------------------------------------------------------------- */}
         {/* Not matched                                                       */}
@@ -756,7 +905,7 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
                                   )} to ${prettyStart(
                                     row.sheetDate,
                                     row.sheetTime
-                                  )} and regenerate its ID as ${row.sheetDisruptionId}`}
+                                  )} and regenerate its ID as ${row.targetId}`}
                                 >
                                   <Wand2 className="w-3.5 h-3.5" />
                                   Set this time
@@ -792,7 +941,7 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
                                   className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-xs transition flex items-center gap-1.5 cursor-pointer"
                                   title={
                                     row.sheetDate
-                                      ? `Create ${row.sheetDisruptionId} here, for outlet ${row.outletId} starting ${prettyStart(
+                                      ? `Create ${row.targetId} here, for outlet ${row.outletId} starting ${prettyStart(
                                           row.sheetDate,
                                           row.sheetTime
                                         )}${row.ticketId ? ` on ticket ${row.ticketId}` : ''}. Bucket, status and the live update are filled in afterwards from the Live Tracker.`
@@ -832,7 +981,7 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
                                         : 'the sheet value'}
                                     </strong>{' '}
                                     and regenerates its ID as{' '}
-                                    <strong className="font-mono">{row.sheetDisruptionId}</strong>.
+                                    <strong className="font-mono">{row.targetId}</strong>.
                                   </p>
                                   <div className="space-y-2">
                                     {row.candidates.map((candidate) => {
@@ -891,7 +1040,7 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
                                               className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-xs transition flex items-center gap-1.5 cursor-pointer"
                                               title={
                                                 row.sheetDate
-                                                  ? `Move this record's start to ${prettyStart(row.sheetDate, row.sheetTime)} and regenerate its ID as ${row.sheetDisruptionId}`
+                                                  ? `Move this record's start to ${prettyStart(row.sheetDate, row.sheetTime)} and regenerate its ID as ${row.targetId}`
                                                   : 'This sheet ID carries no start minute, so there is nothing to align to'
                                               }
                                             >

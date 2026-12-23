@@ -248,6 +248,8 @@ export default function App() {
 
   // Navigation
   const [activeTab, setActiveTab] = useState<AppTab>('liveTracker');
+  // Set when Sheet ID Match sends someone to check one outlet's records.
+  const [trackerOutlet, setTrackerOutlet] = useState<string | null>(null);
 
   // Core Data. These start empty on purpose: the server is the only source of
   // records, so anything shown before its answer arrives would be fiction.
@@ -590,7 +592,11 @@ export default function App() {
       {/* Main Operational Header */}
       <Header
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={(tab) => {
+          // Arriving from the header means the whole tracker, not one outlet.
+          setTrackerOutlet(null);
+          setActiveTab(tab);
+        }}
         syncStatus={syncStatus}
         isSyncing={isSyncing}
         onSyncNow={handleSyncNow}
@@ -637,6 +643,8 @@ export default function App() {
               isOwner={isOwner}
               canEdit={canEdit}
               onDeleteDisruption={handleDeleteDisruption}
+              outletFilter={trackerOutlet}
+              onClearOutletFilter={() => setTrackerOutlet(null)}
             />
           </div>
         )}
@@ -678,6 +686,10 @@ export default function App() {
             isOwner={isOwner}
             currentUser={currentUser}
             onRefresh={async () => setDisruptions(await fetchDisruptions())}
+            onOpenOutlet={(outletId) => {
+              setTrackerOutlet(outletId);
+              setActiveTab('liveTracker');
+            }}
           />
         )}
 

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Search,
   ArrowUpDown,
@@ -54,6 +54,9 @@ interface LiveTrackerTableProps {
    */
   canEdit?: boolean;
   onDeleteDisruption?: (disruption: Disruption) => Promise<void>;
+  /** When set, only this outlet's records are listed. Exact, not a text search. */
+  outletFilter?: string | null;
+  onClearOutletFilter?: () => void;
 }
 
 export const LiveTrackerTable: React.FC<LiveTrackerTableProps> = ({
@@ -64,6 +67,8 @@ export const LiveTrackerTable: React.FC<LiveTrackerTableProps> = ({
   isOwner = false,
   canEdit = true,
   onDeleteDisruption,
+  outletFilter = null,
+  onClearOutletFilter,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -80,6 +85,12 @@ export const LiveTrackerTable: React.FC<LiveTrackerTableProps> = ({
   // Which weeks each outlet broke in. Built from the full list, not the filtered
   // one, so a filter cannot shorten a streak.
   const outletWeekIndex = useMemo(() => buildOutletWeekIndex(disruptions), [disruptions]);
+
+  // The table sits below the entry form, so bring the filtered list into view.
+  const outletBannerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (outletFilter) outletBannerRef.current?.scrollIntoView({ block: 'start' });
+  }, [outletFilter]);
 
   // Two-step delete, so one stray click cannot drop a record.
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -99,6 +110,11 @@ export const LiveTrackerTable: React.FC<LiveTrackerTableProps> = ({
   // Filtered and sorted disruptions
   const filteredDisruptions = useMemo(() => {
     let result = [...disruptions];
+
+    if (outletFilter) {
+      const wanted = outletFilter.trim().toUpperCase();
+      result = result.filter((d) => (d.outletId || '').trim().toUpperCase() === wanted);
+    }
 
     // Status filter
     if (statusFilter !== 'ALL') {
@@ -143,7 +159,7 @@ export const LiveTrackerTable: React.FC<LiveTrackerTableProps> = ({
     });
 
     return result;
-  }, [disruptions, searchQuery, statusFilter, bucketFilter, sortField, sortAsc]);
+  }, [disruptions, searchQuery, statusFilter, bucketFilter, sortField, sortAsc, outletFilter]);
 
   const toggleSort = (field: 'createdAt' | 'disruptionId' | 'outletId') => {
     if (sortField === field) {
@@ -384,6 +400,27 @@ export const LiveTrackerTable: React.FC<LiveTrackerTableProps> = ({
         <div className="mx-4 p-2.5 bg-blue-50 border border-blue-300 text-blue-900 rounded-lg text-xs font-medium flex items-center gap-2">
           <Check className="w-4 h-4 text-blue-600 shrink-0" />
           <span>All data copied! Open Google Sheet, select tab <strong>Live_data</strong> cell A1, and press Ctrl+V / Cmd+V to paste.</span>
+        </div>
+      )}
+
+      {outletFilter && (
+        <div
+          id="live-tracker-outlet-filter"
+          ref={outletBannerRef}
+          className="mx-4 sm:mx-5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-slate-700"
+        >
+          <span>
+            Showing only outlet <strong className="font-mono">{outletFilter}</strong> ·{' '}
+            {filteredDisruptions.length} record{filteredDisruptions.length === 1 ? '' : 's'}. Correct the start
+            date and time, then open Sheet ID Match again.
+          </span>
+          <button
+            type="button"
+            onClick={onClearOutletFilter}
+            className="font-semibold text-rose-700 hover:underline cursor-pointer"
+          >
+            Show all outlets
+          </button>
         </div>
       )}
 

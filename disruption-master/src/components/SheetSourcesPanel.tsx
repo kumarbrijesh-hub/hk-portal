@@ -45,7 +45,7 @@ interface SheetSourcesPanelProps {
 /** Expected column headers, shown so the sheet owner knows what to supply. */
 const EXPECTED_COLUMNS: Record<SheetSourceKey, string> = {
   outletMaster: 'Outlet ID, Store Name, City, Mode, Vendor, AMC Coverage, POC Name, POC Contact',
-  disruptionTimings: 'Disruption ID, End Time',
+  disruptionTimings: 'Disruption ID, outlet_id, disruption_start_ist, disruption_end_ist',
   tickets: 'Disruption ID, Ticket ID, Ticket Status, Closure Time',
 };
 
