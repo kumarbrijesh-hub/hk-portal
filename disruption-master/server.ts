@@ -1519,32 +1519,26 @@ function applyOutletRows({ headers, rows }: { headers: string[]; rows: string[][
 /**
  * Shared by the sheet pull and the pasted-CSV upload. Returns rows applied.
  *
- * The dump this reads is three columns: the outlet, the minute the disruption
- * started, and the minute it ended. A row is matched to a record on the outlet
- * and the start minute - the same pair the Live Tracker collects when the
- * disruption is logged, and the same pair a Disruption ID is built from, so
- * this is the ID test applied to its own inputs rather than to the derived
- * string. Rows that find their record are listed as matched; rows that do not
- * are listed under Not matched against the outlet they name, which is where a
+ * The dump is four columns, all required: Disruption ID, outlet, start and end.
+ * A row is matched to a record on the outlet and the start minute - the same
+ * pair the Live Tracker collects when the disruption is logged - and on the
+ * Disruption ID when that pair finds nothing. Rows that find no record are
+ * listed under Not matched against the outlet they name, which is where a
  * wrong start minute gets noticed and corrected in the tracker.
- *
- * A dump that still carries a Disruption ID column is read the old way, by ID,
- * so nothing that worked before this stopped working.
  */
 function applyDisruptionTimingRows({ headers, rows }: { headers: string[]; rows: string[][] }): number {
   const { idxOutlet, idxStart, idxEnd, idxId } = timingColumns(headers);
 
-  const byStart = idxOutlet !== -1 && idxStart !== -1;
-  if (!byStart && idxId === -1) {
+  const missing = [
+    idxId === -1 && 'Disruption ID',
+    idxOutlet === -1 && 'outlet_id',
+    idxStart === -1 && 'disruption_start_ist',
+    idxEnd === -1 && 'disruption_end_ist',
+  ].filter(Boolean);
+  if (missing.length > 0) {
     throw new Error(
-      'Disruption Timings needs an Outlet ID column and a Disruption Start Date & Time column ' +
-        '(a sheet that still carries a Disruption ID column is read by ID instead). ' +
-        'None of them were found in the header row.'
-    );
-  }
-  if (idxEnd === -1) {
-    throw new Error(
-      'Disruption End Date & Time column not found in the Disruption Timings header row.'
+      `Disruption Timings is missing: ${missing.join(', ')}. The header row needs ` +
+        'Disruption ID, outlet_id, disruption_start_ist and disruption_end_ist.'
     );
   }
 

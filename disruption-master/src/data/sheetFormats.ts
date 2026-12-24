@@ -221,7 +221,7 @@ export const SHEET_FORMATS: SheetFormatSpec[] = [
     columns: [
       {
         name: 'Disruption ID',
-        required: false,
+        required: true,
         description: 'Shown beside the matching ID in this app. Also used when the start minute finds nothing.',
         alsoAccepts: ['disruption_id'],
         example: '30322-2610251430',
@@ -253,7 +253,7 @@ export const SHEET_FORMATS: SheetFormatSpec[] = [
     notes: [
       'Leave the end cell blank for a disruption that is still open; a blank cell changes nothing.',
       'Duration is never taken from the sheet. It is always computed as the end minus the start the app recorded.',
-      'A Disruption ID column is still read if your dump carries one, and those rows are matched by ID as before.',
+      'All four columns must be in the header row. A dump without one of them is rejected.',
     ],
   },
   {
