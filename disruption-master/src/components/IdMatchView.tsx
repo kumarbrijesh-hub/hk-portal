@@ -18,7 +18,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  BULK_DELETE_PHRASE,
   Disruption,
   IdAlignMode,
   IdMatchReport,
@@ -30,7 +29,7 @@ import { describeMinuteGap } from '../utils/idAlignment';
 import {
   alignDisruptionId,
   createDisruption,
-  deleteAllDisruptions,
+  clearUploadedData,
   fetchIdMatchReport,
   triggerSyncNow,
 } from '../services/api';
@@ -104,7 +103,6 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [tab, setTab] = useState<Tab>('all');
   const [purgeOpen, setPurgeOpen] = useState(false);
-  const [purgeText, setPurgeText] = useState('');
   const [purging, setPurging] = useState(false);
 
   const load = useCallback(async () => {
@@ -259,20 +257,18 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
     }
   };
 
-  /** Owner-only, typed-phrase, no undo. See the panel's own copy. */
-  const purgeEverything = async () => {
+  /** Forgets the uploaded dump. Live Tracker records are never touched. */
+  const deleteUpload = async () => {
     setPurging(true);
     setError(null);
     setNotice(null);
     try {
-      const result = await deleteAllDisruptions(purgeText.trim().toUpperCase());
+      const result = await clearUploadedData();
       setNotice(result.message);
       setPurgeOpen(false);
-      setPurgeText('');
-      await onRefresh();
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not clear the log.');
+      setError(err instanceof Error ? err.message : 'Could not delete the uploaded data.');
     } finally {
       setPurging(false);
     }
@@ -330,77 +326,42 @@ export const IdMatchView: React.FC<IdMatchViewProps> = ({
               <span>{rechecking ? 'Re-reading sheets…' : 'Re-check now'}</span>
             </button>
 
-            {/* Start over. A sheet uploaded against a half-built log is often
-                quicker to clear and re-import than to unpick row by row, and
-                until now the only way was deleting records one at a time. */}
             <button
-              id="id-match-clear-log"
+              id="id-match-clear-upload"
               type="button"
-              onClick={() => {
-                setPurgeOpen(!purgeOpen);
-                setPurgeText('');
-              }}
+              onClick={() => setPurgeOpen(!purgeOpen)}
               className="px-3.5 py-2.5 rounded-lg bg-slate-700 hover:bg-rose-700 border border-slate-600 text-slate-200 hover:text-white font-semibold text-xs transition flex items-center gap-1.5 cursor-pointer"
-              title="Delete every disruption record and start the log again"
+              title="Remove the uploaded dump from this page"
             >
               <Trash2 className="w-4 h-4" />
-              <span>Delete all data</span>
+              <span>Delete uploaded data</span>
             </button>
           </div>
         </div>
 
-        {/* The confirmation. Deliberately a panel and not a browser confirm():
-            the phrase has to be typed, and what survives the delete has to be
-            spelled out where it is being agreed to. */}
         {purgeOpen && (
-          <div className="px-6 py-4 bg-rose-50 border-b-2 border-rose-300">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-              <div className="flex-1">
-                <h3 className="text-sm font-bold text-rose-900">
-                  Delete all {disruptions.length} disruption{disruptions.length === 1 ? '' : 's'}?
-                </h3>
-                <p className="text-xs text-rose-800 mt-1 max-w-3xl">
-                  Every disruption record goes, with its live-update history. There is no undo in the
-                  console - only last night's database dump on the backup volume. The outlet master,
-                  the sheet sources and the settings are <strong>not</strong> touched, so you can
-                  re-upload straight afterwards.
-                </p>
-                <div className="flex flex-wrap items-center gap-2 mt-3">
-                  <label htmlFor="id-match-purge-phrase" className="text-xs font-semibold text-rose-900">
-                    Type <span className="font-mono font-bold">{BULK_DELETE_PHRASE}</span> to confirm:
-                  </label>
-                  <input
-                    id="id-match-purge-phrase"
-                    type="text"
-                    value={purgeText}
-                    onChange={(e) => setPurgeText(e.target.value)}
-                    placeholder={BULK_DELETE_PHRASE}
-                    autoComplete="off"
-                    className="px-2.5 py-1.5 text-xs font-mono uppercase rounded border-2 border-rose-300 focus:ring-2 focus:ring-rose-500 focus:border-rose-500 bg-white text-slate-900 w-44"
-                  />
-                  <button
-                    type="button"
-                    disabled={purging || purgeText.trim().toUpperCase() !== BULK_DELETE_PHRASE}
-                    onClick={purgeEverything}
-                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    {purging ? 'Deleting…' : 'Delete everything'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPurgeOpen(false);
-                      setPurgeText('');
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-semibold text-xs transition cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            </div>
+          <div className="px-6 py-4 bg-amber-50 border-b border-amber-300 flex flex-wrap items-center gap-3">
+            <p className="text-xs text-slate-800 flex-1 min-w-[260px]">
+              This removes the uploaded dump rows from this page only.{' '}
+              <strong>Live Tracker records are not deleted.</strong> End times already written to records
+              stay.
+            </p>
+            <button
+              id="id-match-clear-upload-confirm"
+              type="button"
+              disabled={purging}
+              onClick={deleteUpload}
+              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white font-bold text-xs cursor-pointer"
+            >
+              {purging ? 'Deleting…' : 'Delete uploaded data'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPurgeOpen(false)}
+              className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-semibold text-xs cursor-pointer"
+            >
+              Cancel
+            </button>
           </div>
         )}
 

@@ -267,26 +267,16 @@ export async function deleteDisruption(disruptionId: string): Promise<void> {
 }
 
 /**
- * Owner-only. Deletes every disruption record.
- *
- * The phrase is sent because the server demands it, and the server demands it
- * because this is the one call here with no undo. The outlet master, the sheet
- * sources and the settings are left alone.
+ * Owner-only. Forgets the uploaded dump shown on Sheet ID Match. It does not
+ * delete or change any disruption record.
  */
-export async function deleteAllDisruptions(
-  confirm: string
-): Promise<{ message: string; removed: number }> {
-  const res = await fetch(`${API_BASE}/disruptions`, {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ confirm }),
-  });
-
+export async function clearUploadedData(): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/id-match`, { method: 'DELETE' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Failed to clear the log (${res.status})`);
+    throw new Error(data.error || `Could not delete the uploaded data (${res.status})`);
   }
-  return data as { message: string; removed: number };
+  return data as { message: string };
 }
 
 /**
